@@ -32,7 +32,7 @@ const CLINICAL_RESPONSE_SCHEMA: Schema = {
     },
     blocks: {
       type: Type.ARRAY,
-      description: 'Lista contendo APENAS os blocos do template selecionado que possuem dados clínicos reais falados no áudio. OMITA blocos vazios.',
+      description: 'Lista contendo APENAS os blocos do template selecionado com dados clinicamente pertinentes à consulta falados no áudio. OMITA blocos vazios ou sem valor clínico.',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -42,7 +42,7 @@ const CLINICAL_RESPONSE_SCHEMA: Schema = {
           },
           content: {
             type: Type.STRING,
-            description: 'Texto clínico técnico e objetivo em português do Brasil, sem markdown, sem saudações e sem colchetes de placeholder.',
+            description: 'Redação médica técnica, concisa e bem estruturada em PT-BR (3ª pessoa, linguagem semiológica objetiva), filtrando somente o pertinente à consulta e descartando conversa informal/amenidades. Sem markdown, saudações ou placeholders.',
           },
         },
         required: ['blockId', 'content'],
@@ -53,7 +53,22 @@ const CLINICAL_RESPONSE_SCHEMA: Schema = {
 };
 
 function compactBlockHint(blockId: string, hint: string): string {
-  // Evita repetir 4-5x os mesmos hints longos de 300-500 chars no catálogo JSON
+  // Evita repetir 4-5x os mesmos hints longos no catálogo JSON e evita truncar hints clínicos essenciais
+  if (blockId === 'cabecalho') {
+    return 'Identificação objetiva (nome, idade, sexo, acompanhante/procedimento/DIH se citados).';
+  }
+  if (blockId === 'hda') {
+    return 'Prosa médica cronológica e concisa (queixas, início, evolução, fatores e negativas; sem conversa paralela).';
+  }
+  if (blockId === 'subjetivo') {
+    return 'HDA/motivo em redação semiológica concisa + antecedentes/medicações/hábitos relevantes.';
+  }
+  if (blockId === 'evolucao_24h') {
+    return 'Evolução 12h/24h objetiva (consciência, O2, hemodinâmica, T°, dieta, diurese, evacuações, queixas).';
+  }
+  if (blockId === 'exames_complementares') {
+    return 'Resultados objetivos e datas de labs, imagem, ECG ou culturas citados.';
+  }
   if (blockId === 'exame_fisico' || blockId === 'objetivo') {
     return hint.includes('RESTRITO')
       ? 'EF RESTRITO: somente o descrito no áudio (FO/drenos se citados).'
@@ -65,11 +80,14 @@ function compactBlockHint(blockId: string, hint: string): string {
   if (blockId === 'condutas') {
     return 'Manejo por problema (fármaco/dose/via/dia ATB só se falado; alertas/suspensões em CAIXA ALTA).';
   }
+  if (blockId === 'plano') {
+    return 'Condutas (fármaco/dose/via só se falado), orientações, retorno e pendências (- ...).';
+  }
   if (blockId === 'pendencias') {
     return 'Lista com hífen (- ...) de exames, pareceres e reavaliações pendentes.';
   }
   if (blockId === 'antecedentes') {
-    return 'Comorbidades, medicações habituais, pareceres prévios, HF e hábitos (só o citado).';
+    return 'Comorbidades, medicações habituais, pareceres prévios, HF e hábitos clinicamente relevantes (só o citado).';
   }
   return hint.length > 140 ? `${hint.slice(0, 137)}...` : hint;
 }
@@ -116,21 +134,22 @@ export function buildClinicalSystemInstruction(
     : `SELEÇÃO: 1) Comando de voz explícito ("cirúrgica", "UTI", "PS/emergência", "APS", "clínica") -> selectionMode="voice" e remova o comando do texto. 2) Inferência clínica (PO/FO/dreno->cirurgica; VM/DVA/RASS->uti; UPA/PS->ps; UBS/SOAP->aps; enfermaria/DIH->clinica) -> selectionMode="auto".`;
 
   const lines = [
-    'Motor clínico PinVoice (PT-BR técnico, sem Markdown, sem saudações, sem placeholders/colchetes).',
-    '1. DIARIZAÇÃO: separe Médico vs Paciente/Acompanhante (queixas->HDA/Subjetivo; achados->Exame Físico/Objetivo; planos->Condutas/Plano).',
-    `2. ${lockInstruction} ${getStyleRule(lockedTemplateId)}`,
+    'Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown, saudações ou placeholders).',
+    '1. FILTRO DE PERTINÊNCIA CLÍNICA (CRÍTICO): extraia APENAS fatos clinicamente úteis à consulta. DESCARTE conversa informal, amenidades, cumprimentos, histórias pessoais sem nexo médico, opiniões de leigos, interrupções, hesitações, vícios de linguagem e repetições orais. Mantenha dado social/ocupacional só se impactar diagnóstico, adesão ou alta.',
+    '2. DIARIZAÇÃO E REDAÇÃO MÉDICA: separe Médico vs Paciente/Acompanhante (queixas->HDA/Subjetivo; achados->EF/Objetivo; planos->Condutas/Plano). Converta fala coloquial em prosa médica concisa, coesa e impessoal em 3ª pessoa ("Refere", "Nega", "Em uso de"), com terminologia semiológica fiel. Em autocorreções, use só a versão final.',
+    `3. ${lockInstruction} ${getStyleRule(lockedTemplateId)}`,
   ];
 
   if (lockedTemplateId !== 'cirurgica') {
     lines.push(
-      '3. EF COMPLETO fisiológico padrão (para sistemas não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres.',
+      '4. EF COMPLETO fisiológico padrão (para sistemas não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres.',
     );
   }
 
   lines.push(
-    '4. TEXTO ÚNICO INTEGRADO (sem Copilot separado): medicações, doses, dias de ATB (ex: D4 Ceftriaxona), alertas/suspensões (CAIXA ALTA), exames e pareceres vão direto em CONDUTAS/PROGRAMAÇÃO e PENDÊNCIAS (ou P — PLANO na APS).',
-    '5. OMISSÃO ESTRITA DE BLOCOS VAZIOS (CRÍTICO): retorne em blocks APENAS blocos com dados reais falados no áudio. Se antecedentes, exames complementares, condutas ou pendências NÃO foram ditos no áudio, NÃO inclua esses blocos no array. É PROIBIDO escrever frases como "Sem antecedentes relatados no áudio", "Sem exames complementares citados", "Não informado" ou "N/A".',
-    '6. ESCRITA E SEGURANÇA: nunca repita o título do bloco dentro de content; zero repetição de fatos; SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado; quebras \\n obrigatórias por sistema no EF, por item (1., 2., a), b)) em Hipóteses/Avaliação e por linha em Condutas/Pendências; siglas padrão (%, mmHg, bpm, BNF, RCR 2T, MV+, RHA+, TEC < 3s).',
+    '5. TEXTO ÚNICO INTEGRADO (sem Copilot separado): medicações, doses, dias de ATB (ex: D4 Ceftriaxona), alertas/suspensões (CAIXA ALTA), exames e pareceres vão direto em CONDUTAS/PROGRAMAÇÃO e PENDÊNCIAS (ou P — PLANO na APS).',
+    '6. OMISSÃO ESTRITA DE BLOCOS VAZIOS (CRÍTICO): retorne em blocks APENAS blocos com dados clínicos pertinentes falados no áudio (se houver só conversa informal, retorne blocks: []). PROIBIDO escrever "Sem antecedentes", "Não informado" ou "N/A".',
+    '7. ESCRITA E SEGURANÇA: nunca repita título nem fatos; SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado; quebras \\n por sistema no EF, por item (1., 2., a), b)) em Hipóteses/Avaliação e por linha em Condutas/Pendências; siglas padrão (%, mmHg, bpm, BNF, RCR 2T, MV+, RHA+, TEC < 3s).',
     `TEMPLATES:${JSON.stringify(templatesCatalog)}`,
   );
 
@@ -409,7 +428,7 @@ export async function processClinicalAudioWithGemini(params: {
         role: 'user',
         parts: [
           { inlineData: { mimeType, data: audioBase64 } },
-          { text: 'Ouça o áudio clínico, aplique diarização, escolha o template e retorne apenas JSON.' },
+          { text: 'Ouça o áudio, filtre apenas o que é clinicamente pertinente à consulta (descartando conversa informal e amenidades), redija em linguagem médica técnica e concisa, escolha o template e retorne apenas JSON.' },
         ],
       },
     ],
@@ -450,7 +469,7 @@ export async function reformatEvolutionToTemplate(params: {
         role: 'user',
         parts: [
           {
-            text: `Reestruture o texto clínico abaixo para os blocos do template "${targetTemplate.name}", preservando 100% dos fatos clínicos sem inventar nada e OMITINDO blocos sem informação:\n\n${currentText}`,
+            text: `Reestruture e refine a redação médica do texto abaixo para os blocos do template "${targetTemplate.name}" (PT-BR técnico, conciso e sem repetições), preservando 100% dos fatos clínicos sem inventar nada e OMITINDO blocos sem informação:\n\n${currentText}`,
           },
         ],
       },
@@ -488,7 +507,7 @@ export async function complementEvolutionWithAudio(params: {
         role: 'user',
         parts: [
           {
-            text: `EVOLUÇÃO ATUAL (preserve 100% dos fatos existentes que não forem corrigidos pelo novo áudio):\n${existingText}\n\nTAREFA: Ouça o áudio complementar e integre os novos achados, exames, condutas ou correções nos blocos corretos do template "${template.name}", mantendo texto único coeso, sem duplicar informações e sem inventar doses/posologias. Retorne o JSON completo atualizado.`,
+            text: `EVOLUÇÃO ATUAL (preserve 100% dos fatos existentes que não forem corrigidos pelo novo áudio):\n${existingText}\n\nTAREFA: Ouça o áudio complementar, filtre apenas informações clinicamente pertinentes (descartando conversa informal) e integre os novos achados, exames, condutas ou correções nos blocos corretos do template "${template.name}" em linguagem médica técnica e coesa, sem duplicar informações e sem inventar doses/posologias. Retorne o JSON completo atualizado.`,
           },
           { inlineData: { mimeType, data: audioBase64 } },
         ],

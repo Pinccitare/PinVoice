@@ -418,6 +418,10 @@ export function usePinVoice(settings: PinVoiceSettings) {
         audioRef = null;
 
         const renderedText = renderEvolutionBlocks(tpl, complemented.blocksContent);
+        if (!renderedText.trim()) {
+          showToast('warning', 'Nenhum dado clínico pertinente encontrado no complemento.');
+          return;
+        }
         const nowIso = new Date().toISOString();
         const updated: Evolution = {
           ...targetEv,
@@ -470,6 +474,10 @@ export function usePinVoice(settings: PinVoiceSettings) {
       setStreamingText(null);
 
       const evolution = buildEvolutionFromGemini(result, currentTemplates, 24 * 3650);
+      if (!evolution.renderedText.trim()) {
+        showToast('warning', 'Nenhum conteúdo clínico pertinente encontrado no áudio • áudio destruído.');
+        return;
+      }
       await db.evolutions.put(evolution);
       setActiveEvolutionId(evolution.id);
       await refreshLocalState();

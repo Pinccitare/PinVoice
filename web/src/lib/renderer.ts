@@ -2,8 +2,9 @@ import type { ClinicalTemplate } from '../types/clinical';
 
 const EMPTY_PLACEHOLDER_PATTERNS = [
   /^n[aã]o\s+(informad[oa]s?|mencionad[oa]s?|relatad[oa]s?|referid[oa]s?|descrit[oa]s?|avaliad[oa]s?|citad[oa]s?|identificad[oa]s?|aplic[aá]vel)\.?$/i,
-  /^(sem|nenhum[a]?|n[aã]o\s+h[aá]|n[aã]o\s+foram)\s+.{0,60}(relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|no\s+[aá]udio)\.?$/i,
-  /^sem\s+(dados|informa[cç][oõ]es|relato|queixas|antecedentes|exames(\s+complementares)?|pend[eê]ncias|condutas)\.?$/i,
+  /^(sem|nenhum[a]?|n[aã]o\s+h[aá]|n[aã]o\s+foram)\s+.{0,60}(relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|pertinentes?|no\s+[aá]udio)\.?$/i,
+  /^sem\s+(dados(\s+cl[ií]nicos)?|informa[cç][oõ]es(\s+cl[ií]nicas)?|relato|queixas|antecedentes|exames(\s+complementares)?|pend[eê]ncias|condutas)\.?$/i,
+  /^(apenas|somente)\s+(conversa|di[aá]logo|bate-papo|sauda[cç][oõ]es)(\s+\w+){0,4}\.?$/i,
   /^n\/?a\.?$/i,
   /^-+$/,
 ];
@@ -50,7 +51,13 @@ export function stripLeadingBlockTitle(title: string, body: string): string {
  * caso o modelo retorne itens agrupados na mesma linha.
  */
 export function normalizeBlockFormatting(blockId: string, body: string): string {
-  let out = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  let out = body
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/^[•▪▫●◦]\s*/gm, '- ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
 
   if (blockId === 'exame_fisico' || blockId === 'objetivo') {
     out = out.replace(

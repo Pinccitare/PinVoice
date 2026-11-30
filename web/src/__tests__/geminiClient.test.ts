@@ -32,14 +32,18 @@ describe('geminiClient — prompt dinâmico e parser JSON', () => {
     expect(prompt).toContain('"id":"aps"');
     expect(prompt).toContain('"id":"ps"');
     expect(prompt).toContain('"id":"uti"');
+    expect(prompt).toContain('FILTRO DE PERTINÊNCIA CLÍNICA');
+    expect(prompt).toContain('REDAÇÃO MÉDICA');
     expect(prompt).toContain('OMISSÃO ESTRITA DE BLOCOS VAZIOS');
     expect(prompt).toContain('SEGURANÇA PRESCRITIVA');
+    expect(prompt).not.toContain('..."');
     expect(prompt.length).toBeLessThan(10000);
   });
 
   it('ativa TRAVA MANUAL na instrução e reduz catálogo para apenas o template travado', () => {
     const prompt = buildClinicalSystemInstruction(DEFAULT_TEMPLATES, 'uti');
     expect(prompt).toContain('TRAVA MANUAL');
+    expect(prompt).toContain('FILTRO DE PERTINÊNCIA CLÍNICA');
     expect(prompt).toContain('"id":"uti"');
     expect(prompt).not.toContain('"id":"cirurgica"');
     expect(prompt.length).toBeLessThan(3500);

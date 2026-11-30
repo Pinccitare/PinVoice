@@ -16,6 +16,8 @@ describe('renderer — omissão de blocos vazios e ordem customizada', () => {
     expect(isBlockContentEmpty('Sem antecedentes relatados no áudio.')).toBe(true);
     expect(isBlockContentEmpty('Sem exames complementares citados.')).toBe(true);
     expect(isBlockContentEmpty('Nenhum exame mencionado no áudio.')).toBe(true);
+    expect(isBlockContentEmpty('Sem dados clínicos.')).toBe(true);
+    expect(isBlockContentEmpty('Apenas conversa informal.')).toBe(true);
     expect(isBlockContentEmpty('N/A')).toBe(true);
     expect(isBlockContentEmpty('Paciente afebril, eupneico.')).toBe(false);
   });
@@ -70,6 +72,17 @@ describe('renderer — omissão de blocos vazios e ordem customizada', () => {
     expect(rendered).not.toContain('EVOLUÇÃO MÉDICA — APS:');
     expect(rendered).toContain('Geral: BEG, corada.\nNeuro: Glasgow 15.\nACV: RCR 2T.\nAR: MV+ sem RA.');
     expect(rendered).toContain('1. Exantema agudo\na) início há 2 dias\nb) sem febre\nc) hipótese viral?');
+  });
+
+  it('normaliza marcadores de lista e espaços múltiplos horizontais na escrita clínica', () => {
+    const clinica = DEFAULT_TEMPLATES.find((t) => t.id === 'clinica')!;
+    const rendered = renderEvolutionBlocks(clinica, {
+      hda: 'Paciente   refere  cefaleia  frontal   há 3 dias.',
+      pendencias: '• Solicitar hemograma\n• Reavaliar em 24h',
+    });
+
+    expect(rendered).toContain('Paciente refere cefaleia frontal há 3 dias.');
+    expect(rendered).toContain('- Solicitar hemograma\n- Reavaliar em 24h');
   });
 });
 

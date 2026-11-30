@@ -81,7 +81,7 @@ class GeminiApiClient {
                 })
             })
             add(buildJsonObject {
-                put("text", "Ouça o áudio clínico, aplique diarização, escolha o template e retorne apenas JSON.")
+                put("text", "Ouça o áudio, filtre apenas o que é clinicamente pertinente à consulta (descartando conversa informal e amenidades), redija em linguagem médica técnica e concisa, escolha o template e retorne apenas JSON.")
             })
         }
 
@@ -116,7 +116,7 @@ class GeminiApiClient {
             add(buildJsonObject {
                 put(
                     "text",
-                    "EVOLUÇÃO ATUAL (preserve 100% dos fatos existentes que não forem corrigidos pelo novo áudio):\n$existingText\n\nTAREFA: Ouça o áudio complementar e integre os novos achados, exames, condutas ou correções nos blocos corretos do template \"${template.name}\", mantendo texto único coeso, sem duplicar informações e sem inventar doses/posologias. Retorne o JSON completo atualizado.",
+                    "EVOLUÇÃO ATUAL (preserve 100% dos fatos existentes que não forem corrigidos pelo novo áudio):\n$existingText\n\nTAREFA: Ouça o áudio complementar, filtre apenas informações clinicamente pertinentes (descartando conversa informal) e integre os novos achados, exames, condutas ou correções nos blocos corretos do template \"${template.name}\" em linguagem médica técnica e coesa, sem duplicar informações e sem inventar doses/posologias. Retorne o JSON completo atualizado.",
                 )
             })
             add(buildJsonObject {
@@ -309,6 +309,11 @@ class GeminiApiClient {
     }.toString()
 
     private fun compactBlockHint(blockId: String, hint: String): String = when (blockId) {
+        "cabecalho" -> "Identificação clínica objetiva (nome, idade, sexo, acompanhante/procedimento/DIH se citados)."
+        "hda" -> "Prosa médica cronológica e concisa (queixas, início, evolução, fatores moduladores e negativas pertinentes; sem conversa paralela)."
+        "subjetivo" -> "HDA/motivo da consulta em redação semiológica concisa + antecedentes, medicações e hábitos relevantes citados."
+        "evolucao_24h" -> "Evolução 12h/24h objetiva (consciência, O2, hemodinâmica, curva térmica, dieta, diurese, evacuações, queixas no período)."
+        "exames_complementares" -> "Resultados objetivos e datas relevantes de exames laboratoriais, imagem, ECG ou culturas citados."
         "exame_fisico", "objetivo" -> if (hint.contains("RESTRITO", ignoreCase = true)) {
             "EF RESTRITO: somente o descrito no áudio (FO/drenos se citados)."
         } else {
@@ -316,8 +321,9 @@ class GeminiApiClient {
         }
         "hipoteses", "avaliacao" -> "Lista numerada (1., 2., 3.) com subitens a), b), c) por problema."
         "condutas" -> "Manejo por problema (fármaco/dose/via/dia ATB só se falado; alertas em CAIXA ALTA)."
+        "plano" -> "Condutas por problema (fármaco/dose/via só se falado), orientações clínicas, retorno e pendências (- ...)."
         "pendencias" -> "Lista com hífen (- ...) de exames, pareceres e reavaliações."
-        "antecedentes" -> "Comorbidades, medicações habituais, pareceres, HF e hábitos (só o citado)."
+        "antecedentes" -> "Comorbidades, medicações habituais, pareceres, HF e hábitos clinicamente relevantes (só o citado)."
         else -> if (hint.length > 140) hint.take(137) + "..." else hint
     }
 
@@ -377,13 +383,14 @@ class GeminiApiClient {
             "\n            EF COMPLETO fisiológico padrão (não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres."
         }
         return """
-            Motor clínico PinVoice (PT-BR técnico, sem Markdown, sem saudações, sem placeholders).
-            1. DIARIZAÇÃO: Médico vs Paciente/Acompanhante.
-            2. $lockRule ${getStyleRule(lockedTemplateId)}$efLine
-            3. TEXTO ÚNICO INTEGRADO: medicações, dias de ATB, alertas/suspensões (CAIXA ALTA) em CONDUTAS/PROGRAMAÇÃO e exames/pareceres em PENDÊNCIAS (ou P — PLANO na APS).
-            4. SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado.
-            5. ZERO REPETIÇÃO: nunca repita título do bloco nem fatos; quebras \n entre sistemas do EF e itens/subitens.
-            6. OMITA blocos vazios.
+            Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown, sem saudações, sem placeholders).
+            1. FILTRO DE PERTINÊNCIA CLÍNICA (CRÍTICO): extraia APENAS fatos clinicamente úteis à consulta/evolução. DESCARTE integralmente conversa informal, amenidades, cumprimentos, histórias pessoais/familiares sem nexo médico, opiniões de leigos, interrupções, hesitações e repetições orais. Mantenha dado social/ocupacional só se tiver impacto clínico, epidemiológico ou na adesão/alta.
+            2. DIARIZAÇÃO E REDAÇÃO MÉDICA: separe Médico vs Paciente/Acompanhante. Converta fala coloquial em prosa médica técnica, concisa, coesa e impessoal em 3ª pessoa ("Refere...", "Nega...", "Em uso de..."), mantendo só a versão final em autocorreções.
+            3. $lockRule ${getStyleRule(lockedTemplateId)}$efLine
+            4. TEXTO ÚNICO INTEGRADO: medicações, dias de ATB, alertas/suspensões (CAIXA ALTA) em CONDUTAS/PROGRAMAÇÃO e exames/pareceres em PENDÊNCIAS (ou P — PLANO na APS).
+            5. SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado.
+            6. ZERO REPETIÇÃO: nunca repita título do bloco nem fatos; quebras \n entre sistemas do EF e itens/subitens.
+            7. OMITA blocos vazios ou sem dados clínicos pertinentes (retorne blocks: [] se só houver conversa informal).
             TEMPLATES:${compactCatalogJson(templates, lockedTemplateId)}
         """.trimIndent()
     }
