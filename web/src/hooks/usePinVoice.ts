@@ -253,7 +253,8 @@ export function usePinVoice(settings: PinVoiceSettings) {
         setIsCloudConnected(true);
         await refreshLocalState();
       } catch {
-        // Mantém salvo localmente
+        setIsCloudConnected(false);
+        // Mantém salvo localmente para retry no próximo pullFromCloud
       }
     },
     [settings.supabaseUrl, settings.supabaseAnonKey, refreshLocalState],
