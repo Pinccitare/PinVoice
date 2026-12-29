@@ -71,8 +71,8 @@ export function OfflineQueueBar({
               type="button"
               onClick={() => onDeleteJob(job.id)}
               title="Descartar e destruir este áudio"
-              className="transition hover:text-[#EF4444] cursor-pointer"
-              style={{ color: 'var(--pv-text-muted)' }}
+              aria-label="Descartar áudio pendente"
+              className="text-[var(--pv-text-muted)] transition hover:text-[#EF4444] cursor-pointer"
             >
               <Trash2 className="h-3 w-3" />
             </button>

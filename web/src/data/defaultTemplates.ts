@@ -1,10 +1,13 @@
 import type { ClinicalTemplate } from '../types/clinical';
 
-export const DEFAULT_TEMPLATES_VERSION = 3;
-const NOW = '2026-11-24T19:10:00.000Z';
+export const DEFAULT_TEMPLATES_VERSION = 4;
+const NOW = '2026-12-29T22:00:00.000Z';
 
 const EXAME_FISICO_COMPLETO_HINT =
   'EXAME FÍSICO COMPLETO estruturado nas 6 linhas (Geral, Neuro, ACV, AR, ABD, EXT). Inclua os achados citados no áudio e, para os conjuntos NÃO citados, preencha de modo fisiológico sem alterações (ex.: Geral: BEG, corado, hidratado, acianótico, anictérico, afebril; Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais; ACV: RCR em 2T, BNF, sem sopros; AR: MV+ bilateralmente sem RA; ABD: Plano, flácido, RHA+, indolor; EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres, pulsos periféricos presentes e simétricos).';
+
+const EXAME_FISICO_PS_HINT =
+  'EXAME FÍSICO PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão fisiológico nos sistemas não citados):\n- GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO;\n- NEURO: GLASGOW 15;\n- ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS;\n- AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO;\n- ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL;\n- EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;';
 
 const EXAME_FISICO_SOMENTE_DESCRITO_HINT =
   'EXAME FÍSICO RESTRITO: incluir EXCLUSIVAMENTE os sistemas e achados realmente descritos no áudio (incluindo ferida operatória/drenos se citados). NÃO preencher sistemas fisiológicos não mencionados.';
@@ -182,9 +185,9 @@ export const DEFAULT_TEMPLATES: ClinicalTemplate[] = [
   {
     id: 'ps',
     name: 'PS',
-    description: 'Linguajar direto igual Cirúrgica, doença atual + evolução juntas e exame físico completo.',
+    description: 'Pronto-socorro enxuto: QP, HDA, HPP, HÁBITOS/MUC, EX. FÍSICO padrão PS, HD e CD.',
     styleInstruction:
-      'MODELO PS (PRONTO-SOCORRO / UPA): Mesma estrutura direta de Cirúrgica (linguajar bem direto, juntando Doença Atual + Evolução em HISTÓRIA DA DOENÇA ATUAL), PORÉM com EXAME FÍSICO COMPLETO — preencha de modo fisiológico sem alterações os conjuntos (Geral, Neuro, ACV, AR, ABD, EXT) que não forem citados no áudio.',
+      'MODELO PS (PRONTO-SOCORRO / UPA): Direto e objetivo nos blocos QP:, HDA:, HPP:, HÁBITOS/MUC:, EX. FÍSICO:, HD: e CD:. No EX. FÍSICO, use o padrão PS em 6 linhas com hífen (- GERAL, - NEURO, - ACV, - AR, - ABD, - EXT) preenchendo fisiológico padrão nos sistemas não citados.',
     voiceTriggers: [
       'ficha de emergência',
       'pronto socorro',
@@ -208,51 +211,45 @@ export const DEFAULT_TEMPLATES: ClinicalTemplate[] = [
     updatedAt: NOW,
     blocks: [
       {
-        id: 'cabecalho',
-        title: 'EVOLUÇÃO MÉDICA HOSPITALAR',
-        hint: 'Identificação direta (Nome, idade, sexo, acompanhante se citado) + linha "DIH: [data da consulta/admissão]" se citada.',
-        enabled: true,
-      },
-      {
-        id: 'hipoteses',
-        title: 'HIPÓTESES DIAGNÓSTICAS',
-        hint: HIPOTESES_HINT,
+        id: 'qp',
+        title: 'QP:',
+        hint: 'Queixa principal concisa e tempo de evolução (apenas o citado).',
         enabled: true,
       },
       {
         id: 'hda',
-        title: 'HISTÓRIA DA DOENÇA ATUAL',
-        hint: 'Bloco unificado e DIRETO contendo queixa principal, início, sintomas associados, sinais de alarme e evolução/reavaliação nas últimas horas.',
+        title: 'HDA:',
+        hint: 'História da doença atual direta e objetiva (início, características, sintomas associados, sinais de alarme, fatores de melhora/piora e evolução recente).',
+        enabled: true,
+      },
+      {
+        id: 'hpp',
+        title: 'HPP:',
+        hint: 'História patológica pregressa: comorbidades, cirurgias prévias, internações e alergias (apenas o citado).',
+        enabled: true,
+      },
+      {
+        id: 'habitos_muc',
+        title: 'HÁBITOS/MUC:',
+        hint: 'Hábitos de vida (tabagismo, etilismo, atividade física) e Medicações de Uso Contínuo com posologias (apenas o citado).',
         enabled: true,
       },
       {
         id: 'exame_fisico',
-        title: 'EXAME FÍSICO',
-        hint: EXAME_FISICO_COMPLETO_HINT,
+        title: 'EX. FÍSICO:',
+        hint: EXAME_FISICO_PS_HINT,
         enabled: true,
       },
       {
-        id: 'antecedentes',
-        title: 'ANTECEDENTES',
-        hint: ANTECEDENTES_HINT,
-        enabled: true,
-      },
-      {
-        id: 'exames_complementares',
-        title: 'EXAMES COMPLEMENTARES',
-        hint: 'ECG, labs, gasometria, troponina ou imagem realizados no PS.',
+        id: 'hipoteses',
+        title: 'HD:',
+        hint: 'Hipóteses diagnósticas objetivas baseadas no quadro clínico.',
         enabled: true,
       },
       {
         id: 'condutas',
-        title: 'CONDUTAS/PROGRAMAÇÃO',
-        hint: CONDUTAS_HINT,
-        enabled: true,
-      },
-      {
-        id: 'pendencias',
-        title: 'PENDÊNCIAS',
-        hint: PENDENCIAS_HINT,
+        title: 'CD:',
+        hint: `${CONDUTAS_HINT} Inclua exames solicitados/resultados no PS, orientações, retorno e pendências se citados.`,
         enabled: true,
       },
     ],

@@ -1,0 +1,38 @@
+name: Supabase Keepalive
+
+on:
+  schedule:
+    - cron: '0 12 */3 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    name: Keep Supabase Project Active
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ping Supabase REST endpoint
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::notice::SUPABASE_URL or SUPABASE_ANON_KEY secret is not configured yet — skipping keepalive ping."
+            exit 0
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            --max-time 20 \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            "${BASE_URL}/rest/v1/")
+
+          echo "Supabase keepalive HTTP status: ${STATUS}"
+          if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 400 ]; then
+            exit 0
+          fi
+          echo "::error::Unexpected HTTP status from Supabase keepalive: ${STATUS}"
+          exit 1

@@ -2,8 +2,7 @@ import type { ClinicalTemplate } from '../types/clinical';
 
 const EMPTY_PLACEHOLDER_PATTERNS = [
   /^n[aã]o\s+(informad[oa]s?|mencionad[oa]s?|relatad[oa]s?|referid[oa]s?|descrit[oa]s?|avaliad[oa]s?|citad[oa]s?|identificad[oa]s?|aplic[aá]vel)\.?$/i,
-  /^(sem|nenhum[a]?|n[aã]o\s+h[aá]|n[aã]o\s+foram)\s+.{0,60}(relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|pertinentes?|no\s+[aá]udio)\.?$/i,
-  /^sem\s+(dados(\s+cl[ií]nicos)?|informa[cç][oõ]es(\s+cl[ií]nicas)?|relato|queixas|antecedentes|exames(\s+complementares)?|pend[eê]ncias|condutas)\.?$/i,
+  /^(?:sem|nenhum[a]?|n[aã]o\s+h[aá]|n[aã]o\s+foram)\s+(?:dados(?:\s+cl[ií]nicos)?|informa[cç][oõ]es(?:\s+cl[ií]nicas)?|antecedentes?(?:\s+(?:relevantes|pessoais|patol[oó]gicos))?|exames?(?:\s+complementares)?|queixas?(?:\s+cl[ií]nicas)?|pend[eê]ncias?|condutas?|detalhes?|registros?|relatos?|achados?(?:\s+relevantes)?)(?:\s+(?:relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|dispon[ií]ve(?:l|is)))?(?:\s+no\s+[aá]udio)?\.?$/i,
   /^(apenas|somente)\s+(conversa|di[aá]logo|bate-papo|sauda[cç][oõ]es)(\s+\w+){0,4}\.?$/i,
   /^n\/?a\.?$/i,
   /^-+$/,
@@ -34,13 +33,16 @@ export function stripLeadingBlockTitle(title: string, body: string): string {
   if (!cleanTitle || !out) return out;
 
   // Permite variações de travessão (—, –, -) e pontuação final (: ou quebra de linha)
-  const flexibleTitle = escapeRegExp(cleanTitle).replace(/\\s+|—|–|-/g, '[\\s—–-]+');
-  const titlePrefixRe = new RegExp(`^${flexibleTitle}\\s*[:\\-—–]?\\s*`, 'i');
+  // Se o título já termina com ":", não consome um hífen de lista ("- GERAL:") logo após
+  const flexibleTitle = escapeRegExp(cleanTitle).replace(/[\s—–-]+/g, '[\\s—–-]+');
+  const titlePrefixRe = cleanTitle.endsWith(':')
+    ? new RegExp(`^${flexibleTitle}\\s*`, 'i')
+    : new RegExp(`^${flexibleTitle}\\s*[:\\-—–]?\\s*`, 'i');
   out = out.replace(titlePrefixRe, '').trim();
 
-  // Remove também prefixo redundante "Exame Físico:" quando já estamos no bloco de Exame Físico/Objetivo
-  if (/^(exame\s+f[ií]sico|o\s*[—–-]\s*objetivo)$/i.test(cleanTitle)) {
-    out = out.replace(/^exame\s+f[ií]sico\s*[:\-—–]?\s*/i, '').trim();
+  // Remove também prefixo redundante "Exame Físico:" / "EX. FÍSICO:" quando já estamos no bloco de Exame Físico/Objetivo
+  if (/^(ex(?:ame|\.)?\s+f[ií]sico|o\s*[—–-]\s*objetivo):?$/i.test(cleanTitle)) {
+    out = out.replace(/^ex(?:ame|\.)?\s+f[ií]sico\s*(?::\s*|(?![\-—–]\s))(?:\s*)/i, '').trim();
   }
 
   return out;
@@ -61,8 +63,9 @@ export function normalizeBlockFormatting(blockId: string, body: string): string 
 
   if (blockId === 'exame_fisico' || blockId === 'objetivo') {
     out = out.replace(
-      /([^\n])\s+(Geral|Neuro|SSVV|ACV|AR|ABD|EXT|Pele|Ferida Operat[oó]ria|FO|Drenos)\s*:/gi,
-      '$1\n$2:',
+      /([^\n-])\s+(-\s*)?(Geral|Neuro|SSVV|ACV|AR|ABD|EXT|Pele|Ferida Operat[oó]ria|FO|Drenos)\s*:/gi,
+      (_match, prev: string, dash: string | undefined, label: string) =>
+        `${prev}\n${dash ?? ''}${label}:`,
     );
   }
 
@@ -139,8 +142,8 @@ export function sanitizeForHospub(
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\*\*(.*?)\*\*/g, '$1')
-    .replace(/__(.*?)__/g, '$1')
+    .replace(/\*\*([\s\S]*?)\*\*/g, '$1')
+    .replace(/__([\s\S]*?)__/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^[•▪▫●◦]\s*/gm, '- ')
     .replace(/[—–]/g, '-')
@@ -150,6 +153,21 @@ export function sanitizeForHospub(
 
   if (options.asciiOnly) {
     out = out
+      .replace(/[µμ][ \t\u00A0]*g\b/gi, 'mcg')
+      .replace(/[µμ](?=[a-zA-Z])/g, 'u')
+      .replace(/[µμ]/g, 'mcg')
+      .replace(/≥/g, '>=')
+      .replace(/≤/g, '<=')
+      .replace(/±/g, '+/-')
+      .replace(/°/g, 'o')
+      .replace(/²/g, '2')
+      .replace(/³/g, '3')
+      .replace(/→/g, '->')
+      .replace(/×/g, 'x')
+      .replace(/÷/g, '/')
+      .replace(/≈/g, '~')
+      .replace(/≠/g, '!=')
+      .replace(/·/g, '.')
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^\x20-\x7E\n\t]/g, '');

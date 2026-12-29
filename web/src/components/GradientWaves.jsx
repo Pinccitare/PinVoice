@@ -330,7 +330,7 @@ export default function GradientWaves({
         depth: false,
         stencil: false,
         premultipliedAlpha: true,
-        powerPreference: 'high-performance'
+        powerPreference: 'low-power'
       }) || canvas.getContext('webgl2', { alpha: true });
     if (!gl) {
       canvas.remove();

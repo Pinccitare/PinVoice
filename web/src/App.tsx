@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { useSettings } from './hooks/useSettings';
 import { usePinVoice } from './hooks/usePinVoice';
 import { AuroraBackground } from './components/AuroraBackground';
 import { Header } from './components/Header';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { RecordDock } from './components/RecordDock';
 import { OfflineQueueBar } from './components/OfflineQueueBar';
 import { HistorySidebar } from './components/HistorySidebar';
@@ -11,9 +13,40 @@ import {
   resolveLatestTextForCopy,
   type LatestEditorTextSnapshot,
 } from './components/EvolutionEditor';
-import { TemplateManager } from './components/TemplateManager';
-import { SettingsModal } from './components/SettingsModal';
 import { sanitizeForHospub } from './lib/renderer';
+
+const TemplateManager = lazy(() =>
+  import('./components/TemplateManager').then((m) => ({ default: m.TemplateManager })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+function hasActiveTextSelection(target: EventTarget | null): boolean {
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement
+  ) {
+    return (
+      target.selectionStart !== null &&
+      target.selectionEnd !== null &&
+      target.selectionStart !== target.selectionEnd
+    );
+  }
+  const sel = window.getSelection();
+  return Boolean(sel && sel.toString().length > 0);
+}
 
 export function App() {
   const { settings, updateSettings } = useSettings();
@@ -30,8 +63,8 @@ export function App() {
   }, [settings.theme]);
 
   // Atalhos de teclado no PC:
-  // Ctrl+M -> Iniciar / Concluir gravação
-  // Ctrl+Shift+C -> Copiar evolução ativa para o hb-hospub
+  // Ctrl+M -> Iniciar / Concluir gravação (ignora foco em campos editáveis)
+  // Ctrl+Shift+C -> Copiar evolução ativa para o hb-hospub (respeita seleção ativa)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (templatesOpen || settingsOpen) return;
@@ -41,6 +74,9 @@ export function App() {
       const key = e.key.toLowerCase();
 
       if (key === 'm' && !e.shiftKey && !e.altKey) {
+        if (isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+          return;
+        }
         e.preventDefault();
         if (pv.recordingState === 'idle') {
           void pv.startRecording();
@@ -52,6 +88,12 @@ export function App() {
 
       if (key === 'c' && e.shiftKey && !e.altKey) {
         if (!pv.activeEvolution) return;
+        const target = e.target ?? document.activeElement;
+        if (isEditableElement(target) && hasActiveTextSelection(target)) {
+          return;
+        }
+        if (hasActiveTextSelection(target)) return;
+
         e.preventDefault();
         const textToCopy = resolveLatestTextForCopy(
           pv.activeEvolution,
@@ -106,6 +148,8 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
+        <PwaUpdateBanner isBusy={pv.recordingState !== 'idle'} />
+
         <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-4 p-4">
           <RecordDock
             recordingState={pv.recordingState}
@@ -129,14 +173,19 @@ export function App() {
 
           <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-[288px_1fr]">
             <HistorySidebar
+              className="order-2 lg:order-1"
               evolutions={pv.evolutions}
               activeId={pv.activeEvolutionId}
+              pendingQueueCount={pv.pendingQueue.length}
+              isCloudConnected={pv.isCloudConnected}
               onSelect={pv.setActiveEvolutionId}
               onDelete={pv.deleteEvolution}
-              onClearShift={pv.clearShiftHistory}
+              onClearShiftLocal={pv.clearShiftHistoryLocal}
+              onClearShiftEverywhere={pv.clearShiftHistoryEverywhere}
             />
 
             <EvolutionEditor
+              className="order-1 lg:order-2"
               evolution={pv.activeEvolution}
               templates={pv.templates}
               hospubAsciiMode={settings.hospubAsciiMode}
@@ -161,30 +210,41 @@ export function App() {
               onCopied={() =>
                 pv.showToast('success', 'Evolução copiada no formato seguro para o hb-hospub.')
               }
+              onCopyError={(msg) => pv.showToast('error', msg)}
             />
           </div>
         </main>
       </div>
 
-      <TemplateManager
-        open={templatesOpen}
-        templates={pv.templates}
-        onClose={() => setTemplatesOpen(false)}
-        onSaveTemplate={pv.saveTemplate}
-        onDeleteTemplate={pv.removeTemplate}
-      />
+      <Suspense fallback={null}>
+        {templatesOpen && (
+          <TemplateManager
+            open={templatesOpen}
+            templates={pv.templates}
+            onClose={() => setTemplatesOpen(false)}
+            onSaveTemplate={pv.saveTemplate}
+            onDeleteTemplate={pv.removeTemplate}
+          />
+        )}
 
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        onUpdate={updateSettings}
-        onClose={() => setSettingsOpen(false)}
-      />
+        {settingsOpen && (
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            onUpdate={updateSettings}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {pv.toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm">
+        <div
+          role={pv.toast.type === 'error' ? 'alert' : 'status'}
+          aria-live={pv.toast.type === 'error' ? 'assertive' : 'polite'}
+          className="fixed bottom-5 right-5 z-50 max-w-sm"
+        >
           <div
-            className={`pv-glass-strong rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl ${
+            className={`pv-glass-strong flex items-start justify-between gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl ${
               pv.toast.type === 'success'
                 ? 'border-[#10B981]/50 text-[#10B981]'
                 : pv.toast.type === 'warning'
@@ -194,7 +254,15 @@ export function App() {
                     : 'border-[#0D9488]/50 text-[#0D9488]'
             }`}
           >
-            {pv.toast.message}
+            <span>{pv.toast.message}</span>
+            <button
+              type="button"
+              onClick={pv.dismissToast}
+              aria-label="Fechar aviso"
+              className="shrink-0 rounded p-0.5 text-current opacity-75 transition hover:bg-slate-500/15 hover:opacity-100 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       )}

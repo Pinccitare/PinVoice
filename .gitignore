@@ -11,3 +11,7 @@ android/local.properties
 releases/*.apk
 .agents/
 .taste-skill/
+*.tsbuildinfo
+android/.idea/
+android/.kotlin/
+*.log

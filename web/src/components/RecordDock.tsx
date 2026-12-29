@@ -83,14 +83,14 @@ export function RecordDock({
 
   return (
     <section className="pv-glass relative overflow-hidden rounded-2xl p-4">
-      <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col-reverse gap-3.5 lg:flex-row lg:items-center lg:justify-between">
         {/* Seletor rápido de template */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible lg:pb-0">
           <button
             type="button"
             onClick={() => onLockTemplate(null)}
             disabled={recordingState !== 'idle'}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
               lockedTemplateId === null
                 ? 'bg-gradient-to-r from-[#4F67B8] via-[#2B7BBB] to-[#0D9488] text-white shadow-md shadow-teal-950/30'
                 : 'border hover:border-[#0D9488]/45'
@@ -117,7 +117,7 @@ export function RecordDock({
                 type="button"
                 onClick={() => onLockTemplate(active ? null : tpl.id)}
                 disabled={recordingState !== 'idle'}
-                className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
                   active
                     ? 'bg-gradient-to-r from-[#4F67B8] to-[#2B7BBB] text-white shadow-sm'
                     : 'border hover:border-[#2B7BBB]/45'
@@ -165,8 +165,8 @@ export function RecordDock({
                 type="button"
                 onClick={onCancel}
                 title="Cancelar gravação"
-                className="rounded-lg p-1 transition hover:bg-red-500/15 hover:text-red-400 cursor-pointer"
-                style={{ color: 'var(--pv-text-muted)' }}
+                aria-label="Cancelar gravação"
+                className="rounded-lg p-1 text-[var(--pv-text-muted)] transition hover:bg-red-500/15 hover:text-red-400 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -192,7 +192,7 @@ export function RecordDock({
             >
               <Mic className="h-4 w-4" />
               <span>Nova Gravação</span>
-              <kbd className="pv-kbd ml-1 hidden text-white/90 md:inline-flex">
+              <kbd className="pv-kbd pv-kbd-on-dark ml-1 hidden md:inline-flex">
                 Ctrl+M
               </kbd>
             </button>
@@ -206,7 +206,7 @@ export function RecordDock({
               <span>
                 {isComplementMode ? 'Integrar Complemento' : 'Concluir & Gerar'}
               </span>
-              <kbd className="pv-kbd ml-1 hidden text-white/90 md:inline-flex">
+              <kbd className="pv-kbd pv-kbd-on-dark ml-1 hidden md:inline-flex">
                 Ctrl+M
               </kbd>
             </button>

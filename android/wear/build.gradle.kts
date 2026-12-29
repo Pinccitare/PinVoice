@@ -22,7 +22,7 @@ android {
         applicationId = "com.pinvoice.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
+        versionCode = 200007 // faixa 200xxx para Wear OS
         versionName = "2.2.0"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"${prop("PINVOICE_GEMINI_API_KEY")}\"")

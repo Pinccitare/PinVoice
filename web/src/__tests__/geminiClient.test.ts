@@ -32,6 +32,7 @@ describe('geminiClient — prompt dinâmico e parser JSON', () => {
     expect(prompt).toContain('"id":"aps"');
     expect(prompt).toContain('"id":"ps"');
     expect(prompt).toContain('"id":"uti"');
+    expect(prompt).toContain('ANTI-ALUCINAÇÃO');
     expect(prompt).toContain('FILTRO DE PERTINÊNCIA CLÍNICA');
     expect(prompt).toContain('REDAÇÃO MÉDICA');
     expect(prompt).toContain('OMISSÃO ESTRITA DE BLOCOS VAZIOS');
@@ -207,9 +208,19 @@ describe('geminiClient — comportamento de chamadas e fallback de thinkingConfi
 
   it('extrai preview incremental em tempo real durante streaming JSON (Opção A)', () => {
     const partial =
-      '{"selectedTemplateId":"ps","selectionMode":"auto","patientLabel":"Ana","blocks":[{"blockId":"cabecalho","content":"Ana, 30a."},{"blockId":"hda","content":"Dor abdominal há 2h\\nSem febre';
+      '{"selectedTemplateId":"ps","selectionMode":"auto","patientLabel":"Ana","blocks":[{"blockId":"qp","content":"Dor abdominal há 2h."},{"blockId":"hda","content":"Dor em FID há 2h\\nSem febre';
     const preview = extractStreamingBlocksPreview(partial, DEFAULT_TEMPLATES, null);
-    expect(preview).toContain('EVOLUÇÃO MÉDICA HOSPITALAR\nAna, 30a.');
-    expect(preview).toContain('HISTÓRIA DA DOENÇA ATUAL\nDor abdominal há 2h\nSem febre');
+    expect(preview).toContain('QP:\nDor abdominal há 2h.');
+    expect(preview).toContain('HDA:\nDor em FID há 2h\nSem febre');
+  });
+
+  it('gera instrução específica do novo formato PS quando travado em ps', () => {
+    const prompt = buildClinicalSystemInstruction(DEFAULT_TEMPLATES, 'ps');
+    expect(prompt).toContain('"title":"QP:"');
+    expect(prompt).toContain('"title":"HÁBITOS/MUC:"');
+    expect(prompt).toContain('"title":"EX. FÍSICO:"');
+    expect(prompt).toContain('BULHAS NORMOFONÉTICAS');
+    expect(prompt).toContain('"title":"HD:"');
+    expect(prompt).toContain('"title":"CD:"');
   });
 });

@@ -5,11 +5,20 @@ import type {
   PendingAudioJob,
   PinVoiceSettings,
 } from '../types/clinical';
-import { db, ensureDefaultTemplates } from '../lib/db';
+import {
+  clearPendingDelete,
+  db,
+  ensureDefaultTemplates,
+  markEvolutionSyncedIfUnchanged,
+  purgeExpiredLocalEvolutions,
+  queuePendingDelete,
+} from '../lib/db';
 import {
   blobToBase64,
   EphemeralAudioRecorder,
+  isRecordingSilentOrEmpty,
   isRecordingTooShort,
+  type RecordedAudio,
 } from '../lib/audioRecorder';
 import {
   complementEvolutionWithAudio,
@@ -21,6 +30,7 @@ import {
   enqueueOfflineAudio,
   processQueuedJob,
   purgeAllQueuedAudios,
+  purgeResidualAudios,
 } from '../lib/offlineQueue';
 import { filterNonEmptyBlocks, renderEvolutionBlocks } from '../lib/renderer';
 import {
@@ -62,20 +72,38 @@ export function usePinVoice(settings: PinVoiceSettings) {
 
   const recorderRef = useRef<EphemeralAudioRecorder | null>(null);
   const timerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const processingQueueRef = useRef(false);
+  const isPullingRef = useRef(false);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
 
   const showToast = useCallback(
     (type: ToastNotice['type'], message: string) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
       const id = crypto.randomUUID();
       setToast({ id, type, message });
-      window.setTimeout(() => {
+      toastTimerRef.current = window.setTimeout(() => {
         setToast((curr) => (curr?.id === id ? null : curr));
+        toastTimerRef.current = null;
       }, 3600);
     },
     [],
   );
 
   const refreshLocalState = useCallback(async () => {
+    await Promise.all([
+      purgeExpiredLocalEvolutions(),
+      purgeResidualAudios(settings.ttlHours || 24),
+    ]).catch(() => {});
     const [tpls, evs, jobs] = await Promise.all([
       ensureDefaultTemplates(),
       db.evolutions.orderBy('createdAt').reverse().toArray(),
@@ -88,17 +116,29 @@ export function usePinVoice(settings: PinVoiceSettings) {
       if (curr && evs.some((e) => e.id === curr)) return curr;
       return evs[0]?.id ?? null;
     });
-  }, []);
+  }, [settings.ttlHours]);
 
   useEffect(() => {
-    refreshLocalState();
+    void refreshLocalState();
+    const purgeTimerId = window.setInterval(() => {
+      void refreshLocalState();
+    }, 15 * 60 * 1000);
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      window.clearInterval(purgeTimerId);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       recorderRef.current?.purgeMemoryBuffers();
     };
   }, [refreshLocalState]);
@@ -113,39 +153,94 @@ export function usePinVoice(settings: PinVoiceSettings) {
 
     let cancelled = false;
 
-    const mergeCloudEvolutionsSafely = async (
-      cloudEvolutions: Evolution[],
-    ) => {
+    const drainPendingDeletesAndPushDirty = async () => {
+      const pendingDeletes = await db.pendingDeletes.toArray();
+      const stillDeletedIds = new Set<string>();
+      for (const del of pendingDeletes) {
+        try {
+          if (del.kind === 'evolution') {
+            await deleteEvolutionFromCloud(client, del.id);
+          } else {
+            await deleteTemplateFromCloud(client, del.id);
+          }
+          await clearPendingDelete(del.id);
+        } catch {
+          stillDeletedIds.add(del.id);
+        }
+      }
+
       const localEvolutions = await db.evolutions.toArray();
-      const dirtyLocals = localEvolutions.filter((e) => !e.syncedToCloud);
+      const dirtyLocals = localEvolutions.filter(
+        (e) => !e.syncedToCloud && !stillDeletedIds.has(e.id),
+      );
 
       // Envia primeiro qualquer edição/criação local ainda não sincronizada
       const stillDirtyIds = new Set<string>();
       for (const dirty of dirtyLocals) {
         try {
           await upsertEvolutionToCloud(client, dirty);
-          await db.evolutions.update(dirty.id, { syncedToCloud: true });
+          await markEvolutionSyncedIfUnchanged(dirty.id, dirty.updatedAt);
         } catch {
           stillDirtyIds.add(dirty.id);
         }
       }
 
-      const toPut = cloudEvolutions.filter((ev) => !stillDirtyIds.has(ev.id));
+      return { stillDeletedIds, stillDirtyIds };
+    };
+
+    const mergeCloudEvolutionsSafely = async (
+      cloudEvolutions: Evolution[],
+      stillDeletedIds: Set<string>,
+      stillDirtyIds: Set<string>,
+    ) => {
+      const localEvolutions = await db.evolutions.toArray();
+      const localById = new Map(localEvolutions.map((e) => [e.id, e]));
+      const nowIso = new Date().toISOString();
+
+      const toPut = cloudEvolutions.filter((ev) => {
+        if (stillDeletedIds.has(ev.id) || stillDirtyIds.has(ev.id)) return false;
+        if (ev.expiresAt && ev.expiresAt <= nowIso) return false;
+        const local = localById.get(ev.id);
+        if (local && !local.syncedToCloud) return false;
+        if (local && local.updatedAt > ev.updatedAt) return false;
+        return true;
+      });
       if (toPut.length > 0) {
         await db.evolutions.bulkPut(toPut);
+      }
+
+      // Reconcilia exclusões feitas em outro aparelho quando a janela retornada é completa (< 150)
+      if (cloudEvolutions.length < 150) {
+        const cloudIds = new Set(cloudEvolutions.map((ev) => ev.id));
+        const toDeleteIds = localEvolutions
+          .filter(
+            (local) =>
+              local.syncedToCloud &&
+              !stillDirtyIds.has(local.id) &&
+              !cloudIds.has(local.id),
+          )
+          .map((local) => local.id);
+        if (toDeleteIds.length > 0) {
+          await db.evolutions.bulkDelete(toDeleteIds);
+        }
       }
     };
 
     const pullFromCloud = async (showError = false) => {
+      if (isPullingRef.current) return;
+      isPullingRef.current = true;
       try {
+        // Sempre envia exclusões e edições locais ANTES de baixar da nuvem
+        const { stillDeletedIds, stillDirtyIds } = await drainPendingDeletesAndPushDirty();
         const [cloudTemplates, cloudEvolutions] = await Promise.all([
           fetchCloudTemplates(client),
           fetchCloudEvolutions(client),
         ]);
         if (cancelled) return;
         setIsCloudConnected(true);
-        if (cloudTemplates.length > 0) await db.templates.bulkPut(cloudTemplates);
-        await mergeCloudEvolutionsSafely(cloudEvolutions);
+        const safeTemplates = cloudTemplates.filter((t) => !stillDeletedIds.has(t.id));
+        if (safeTemplates.length > 0) await db.templates.bulkPut(safeTemplates);
+        await mergeCloudEvolutionsSafely(cloudEvolutions, stillDeletedIds, stillDirtyIds);
         await refreshLocalState();
       } catch (err) {
         if (cancelled) return;
@@ -156,6 +251,8 @@ export function usePinVoice(settings: PinVoiceSettings) {
             `Supabase: ${err instanceof Error ? err.message : 'rode a migração 002 no SQL Editor'}`,
           );
         }
+      } finally {
+        isPullingRef.current = false;
       }
     };
 
@@ -163,18 +260,32 @@ export function usePinVoice(settings: PinVoiceSettings) {
 
     const channel = subscribePinVoiceRealtime(client, {
       onEvolutionUpsert: async (ev) => {
+        if (ev.expiresAt && ev.expiresAt <= new Date().toISOString()) {
+          return;
+        }
+        const pendingDel = await db.pendingDeletes.get(ev.id);
+        if (pendingDel) return;
         const local = await db.evolutions.get(ev.id);
-        if (local && !local.syncedToCloud && local.updatedAt > ev.updatedAt) {
+        if (local && !local.syncedToCloud) {
+          return;
+        }
+        if (local && local.updatedAt > ev.updatedAt) {
           return;
         }
         await db.evolutions.put(ev);
         await refreshLocalState();
       },
       onEvolutionDelete: async (id) => {
+        const local = await db.evolutions.get(id);
+        if (local && !local.syncedToCloud) {
+          return;
+        }
         await db.evolutions.delete(id);
         await refreshLocalState();
       },
       onTemplateUpsert: async (tpl) => {
+        const pendingDel = await db.pendingDeletes.get(tpl.id);
+        if (pendingDel) return;
         await db.templates.put(tpl);
         await refreshLocalState();
       },
@@ -195,12 +306,17 @@ export function usePinVoice(settings: PinVoiceSettings) {
         pullFromCloud(false);
       }
     };
+    const onOnlineSync = () => {
+      pullFromCloud(false);
+    };
     document.addEventListener('visibilitychange', onFocusSync);
+    window.addEventListener('online', onOnlineSync);
 
     return () => {
       cancelled = true;
       window.clearInterval(pollId);
       document.removeEventListener('visibilitychange', onFocusSync);
+      window.removeEventListener('online', onOnlineSync);
       client.removeChannel(channel);
     };
   }, [settings.supabaseUrl, settings.supabaseAnonKey, refreshLocalState, showToast]);
@@ -211,25 +327,57 @@ export function usePinVoice(settings: PinVoiceSettings) {
       showToast('warning', 'Configure URL e Key do Supabase nas Configurações.');
       return;
     }
+    if (isPullingRef.current) return;
+    isPullingRef.current = true;
     try {
+      // Drena exclusões e edições locais pendentes antes de buscar da nuvem
+      const pendingDeletes = await db.pendingDeletes.toArray();
+      const stillDeletedIds = new Set<string>();
+      for (const del of pendingDeletes) {
+        try {
+          if (del.kind === 'evolution') {
+            await deleteEvolutionFromCloud(client, del.id);
+          } else {
+            await deleteTemplateFromCloud(client, del.id);
+          }
+          await clearPendingDelete(del.id);
+        } catch {
+          stillDeletedIds.add(del.id);
+        }
+      }
+
+      const localBefore = await db.evolutions.toArray();
+      const stillDirtyIds = new Set<string>();
+      for (const dirty of localBefore.filter(
+        (e) => !e.syncedToCloud && !stillDeletedIds.has(e.id),
+      )) {
+        try {
+          await upsertEvolutionToCloud(client, dirty);
+          await markEvolutionSyncedIfUnchanged(dirty.id, dirty.updatedAt);
+        } catch {
+          stillDirtyIds.add(dirty.id);
+        }
+      }
+
       const [cloudTemplates, cloudEvolutions] = await Promise.all([
         fetchCloudTemplates(client),
         fetchCloudEvolutions(client),
       ]);
       setIsCloudConnected(true);
-      if (cloudTemplates.length > 0) await db.templates.bulkPut(cloudTemplates);
+      const safeTemplates = cloudTemplates.filter((t) => !stillDeletedIds.has(t.id));
+      if (safeTemplates.length > 0) await db.templates.bulkPut(safeTemplates);
 
-      const localEvolutions = await db.evolutions.toArray();
-      const stillDirtyIds = new Set<string>();
-      for (const dirty of localEvolutions.filter((e) => !e.syncedToCloud)) {
-        try {
-          await upsertEvolutionToCloud(client, dirty);
-          await db.evolutions.update(dirty.id, { syncedToCloud: true });
-        } catch {
-          stillDirtyIds.add(dirty.id);
-        }
-      }
-      const toPut = cloudEvolutions.filter((ev) => !stillDirtyIds.has(ev.id));
+      const localAfter = await db.evolutions.toArray();
+      const localById = new Map(localAfter.map((e) => [e.id, e]));
+      const nowIso = new Date().toISOString();
+      const toPut = cloudEvolutions.filter((ev) => {
+        if (stillDeletedIds.has(ev.id) || stillDirtyIds.has(ev.id)) return false;
+        if (ev.expiresAt && ev.expiresAt <= nowIso) return false;
+        const local = localById.get(ev.id);
+        if (local && !local.syncedToCloud) return false;
+        if (local && local.updatedAt > ev.updatedAt) return false;
+        return true;
+      });
       if (toPut.length > 0) await db.evolutions.bulkPut(toPut);
 
       await refreshLocalState();
@@ -240,6 +388,8 @@ export function usePinVoice(settings: PinVoiceSettings) {
         'error',
         `Erro ao sincronizar: ${err instanceof Error ? err.message : 'verifique a migração 002'}`,
       );
+    } finally {
+      isPullingRef.current = false;
     }
   }, [settings.supabaseUrl, settings.supabaseAnonKey, refreshLocalState, showToast]);
 
@@ -249,7 +399,7 @@ export function usePinVoice(settings: PinVoiceSettings) {
       if (!client) return;
       try {
         await upsertEvolutionToCloud(client, ev);
-        await db.evolutions.update(ev.id, { syncedToCloud: true });
+        await markEvolutionSyncedIfUnchanged(ev.id, ev.updatedAt);
         setIsCloudConnected(true);
         await refreshLocalState();
       } catch {
@@ -371,7 +521,7 @@ export function usePinVoice(settings: PinVoiceSettings) {
 
     const activeComplementId = complementTargetId;
     setRecordingState('processing');
-    let audioRef: { blob: Blob; mimeType: string; durationSec: number; durationMs: number } | null = null;
+    let audioRef: RecordedAudio | null = null;
 
     try {
       audioRef = await recorderRef.current.stop();
@@ -380,6 +530,14 @@ export function usePinVoice(settings: PinVoiceSettings) {
         showToast(
           'warning',
           'Áudio menor que 3,5s descartado automaticamente.',
+        );
+        return;
+      }
+      if (isRecordingSilentOrEmpty(audioRef)) {
+        audioRef = null;
+        showToast(
+          'warning',
+          'Áudio vazio ou microfone mudo descartado automaticamente.',
         );
         return;
       }
@@ -474,7 +632,11 @@ export function usePinVoice(settings: PinVoiceSettings) {
       audioRef = null;
       setStreamingText(null);
 
-      const evolution = buildEvolutionFromGemini(result, currentTemplates, 24 * 3650);
+      const evolution = buildEvolutionFromGemini(
+        result,
+        currentTemplates,
+        settings.ttlHours || 24,
+      );
       if (!evolution.renderedText.trim()) {
         showToast('warning', 'Nenhum conteúdo clínico pertinente encontrado no áudio • áudio destruído.');
         return;
@@ -608,26 +770,59 @@ export function usePinVoice(settings: PinVoiceSettings) {
 
   const deleteEvolution = useCallback(
     async (evolutionId: string) => {
+      await queuePendingDelete('evolution', evolutionId);
       await db.evolutions.delete(evolutionId);
       const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
       if (client) {
-        await deleteEvolutionFromCloud(client, evolutionId).catch(() => {});
+        try {
+          await deleteEvolutionFromCloud(client, evolutionId);
+          await clearPendingDelete(evolutionId);
+        } catch {
+          // Mantém tombstone em pendingDeletes para retry no próximo pull
+        }
       }
       await refreshLocalState();
     },
     [settings.supabaseUrl, settings.supabaseAnonKey, refreshLocalState],
   );
 
-  const clearShiftHistory = useCallback(async () => {
+  const clearShiftHistoryLocal = useCallback(async () => {
+    await db.evolutions.clear();
+    await purgeAllQueuedAudios();
+    setActiveEvolutionId(null);
+    await refreshLocalState();
+    showToast('success', 'Histórico local e fila offline limpos neste aparelho.');
+  }, [refreshLocalState, showToast]);
+
+  const clearShiftHistoryEverywhere = useCallback(async () => {
+    const existingIds = (await db.evolutions.toArray()).map((e) => e.id);
     await db.evolutions.clear();
     await purgeAllQueuedAudios();
     const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
+    let cloudError: string | null = null;
     if (client) {
-      await clearAllCloudEvolutions(client).catch(() => {});
+      try {
+        await clearAllCloudEvolutions(client);
+        for (const id of existingIds) {
+          await clearPendingDelete(id);
+        }
+      } catch (err) {
+        cloudError = err instanceof Error ? err.message : 'erro desconhecido';
+        for (const id of existingIds) {
+          await queuePendingDelete('evolution', id);
+        }
+      }
     }
     setActiveEvolutionId(null);
     await refreshLocalState();
-    showToast('success', 'Histórico do plantão limpo.');
+    if (client && cloudError) {
+      showToast(
+        'warning',
+        `Histórico local limpo, mas falhou ao apagar na nuvem: ${cloudError}`,
+      );
+    } else {
+      showToast('success', 'Histórico limpo neste aparelho e na nuvem.');
+    }
   }, [settings.supabaseUrl, settings.supabaseAnonKey, refreshLocalState, showToast]);
 
   const saveTemplate = useCallback(
@@ -636,17 +831,21 @@ export function usePinVoice(settings: PinVoiceSettings) {
         ...template,
         updatedAt: new Date().toISOString(),
       };
+      await clearPendingDelete(updated.id);
       await db.templates.put(updated);
 
       const affected = await db.evolutions
         .where('templateId')
         .equals(updated.id)
         .toArray();
+      const nowIso = new Date().toISOString();
       for (const ev of affected) {
         const nextText = renderEvolutionBlocks(updated, ev.blocksContent);
         await db.evolutions.update(ev.id, {
           templateName: updated.name,
           renderedText: nextText,
+          updatedAt: nowIso,
+          syncedToCloud: false,
         });
       }
 
@@ -663,10 +862,16 @@ export function usePinVoice(settings: PinVoiceSettings) {
 
   const removeTemplate = useCallback(
     async (templateId: string) => {
+      await queuePendingDelete('template', templateId);
       await db.templates.delete(templateId);
       const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
       if (client) {
-        await deleteTemplateFromCloud(client, templateId).catch(() => {});
+        try {
+          await deleteTemplateFromCloud(client, templateId);
+          await clearPendingDelete(templateId);
+        } catch {
+          // Mantém tombstone em pendingDeletes para retry no próximo pull
+        }
       }
       if (lockedTemplateId === templateId) {
         setLockedTemplateId(null);
@@ -708,6 +913,7 @@ export function usePinVoice(settings: PinVoiceSettings) {
     streamingText,
     toast,
     showToast,
+    dismissToast,
     startRecording,
     startComplementRecording,
     cancelRecording,
@@ -718,7 +924,9 @@ export function usePinVoice(settings: PinVoiceSettings) {
     updateEvolutionRawText,
     switchEvolutionTemplate,
     deleteEvolution,
-    clearShiftHistory,
+    clearShiftHistory: clearShiftHistoryLocal,
+    clearShiftHistoryLocal,
+    clearShiftHistoryEverywhere,
     saveTemplate,
     removeTemplate,
     syncNowFromCloud,

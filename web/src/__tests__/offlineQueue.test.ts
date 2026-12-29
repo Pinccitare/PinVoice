@@ -46,9 +46,8 @@ describe('offlineQueue — fila resiliente e destruição efêmera do áudio', (
         selectionMode: 'auto',
         patientLabel: 'Carlos - Box 2',
         blocksContent: {
-          cabecalho: 'Carlos, 45 anos, sexo masculino.\nDIH: 24/11/2026',
-          condutas: 'Manejo SCA: AAS 200mg VO; ECG + troponina seriada.',
-          pendencias: '- Checar troponina em 1h',
+          qp: 'Dor torácica opressiva há 2 horas.',
+          condutas: 'AAS 200mg VO; ECG + troponina seriada.',
         },
         copilot: {
           pendencies: [],
@@ -64,9 +63,9 @@ describe('offlineQueue — fila resiliente e destruição efêmera do áudio', (
     // Evolução salva e sem blocos vazios
     expect(await db.evolutions.count()).toBe(1);
     expect(evolution.audioPurgedAt).toBeTruthy();
-    expect(evolution.renderedText).toContain('EVOLUÇÃO MÉDICA HOSPITALAR\nCarlos');
-    expect(evolution.renderedText).toContain('PENDÊNCIAS\n- Checar troponina em 1h');
-    expect(evolution.renderedText).not.toContain('EXAME FÍSICO');
+    expect(evolution.renderedText).toContain('QP:\nDor torácica opressiva há 2 horas.');
+    expect(evolution.renderedText).toContain('CD:\nAAS 200mg VO; ECG + troponina seriada.');
+    expect(evolution.renderedText).not.toContain('EX. FÍSICO:');
   });
 
   it('retém áudio na fila em caso de falha de rede para retry posterior', async () => {

@@ -34,15 +34,20 @@ private data class WearGeminiResult(
     val blocks: List<WearParsedBlock> = emptyList(),
 )
 
+enum class WearPublishOutcome {
+    PUBLISHED,
+    DISCARDED_NO_CLINICAL_DATA,
+}
+
 /**
  * Pipeline direto e autônomo do Smartwatch:
  * Relógio (.m4a 16kbps) -> Gemini API (thinkingBudget=0 + fallback) -> Supabase (modo pessoal) -> Web/Celular.
  */
 class DirectCloudClient {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
-        .writeTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -55,19 +60,36 @@ class DirectCloudClient {
         "gemini-3.5-flash",
     )
 
-    private fun compactBlockHint(blockId: String, hint: String): String = when (blockId) {
+    private val psEfDefault =
+        "- GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO; - NEURO: GLASGOW 15; - ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS; - AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO; - ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL; - EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;"
+
+    private fun compactBlockHint(blockId: String, hint: String, templateId: String? = null): String = when (blockId) {
+        "qp" -> "Queixa principal concisa e tempo de evolução (apenas o citado)."
+        "hpp" -> "História patológica pregressa (comorbidades, cirurgias, alergias citadas)."
+        "habitos_muc" -> "Hábitos de vida e Medicações de Uso Contínuo (MUC) com posologias citadas."
         "cabecalho" -> "Identificação clínica objetiva (nome, idade, sexo, acompanhante/procedimento/DIH se citados)."
         "hda" -> "Prosa médica cronológica e concisa (queixas, início, evolução, fatores moduladores e negativas pertinentes; sem conversa paralela)."
         "subjetivo" -> "HDA/motivo da consulta em redação semiológica concisa + antecedentes, medicações e hábitos relevantes citados."
         "evolucao_24h" -> "Evolução 12h/24h objetiva (consciência, O2, hemodinâmica, curva térmica, dieta, diurese, evacuações, queixas no período)."
         "exames_complementares" -> "Resultados objetivos e datas relevantes de exames laboratoriais, imagem, ECG ou culturas citados."
-        "exame_fisico", "objetivo" -> if (hint.contains("RESTRITO", ignoreCase = true)) {
-            "EF RESTRITO: somente o descrito no áudio (FO/drenos se citados)."
-        } else {
-            "EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; fisiológico nos não citados)."
+        "exame_fisico", "objetivo" -> when {
+            templateId == "ps" || hint.contains("EXAME FÍSICO PS", ignoreCase = true) ->
+                "EF PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão nos não citados): $psEfDefault"
+            hint.contains("RESTRITO", ignoreCase = true) ->
+                "EF RESTRITO: somente o descrito no áudio (FO/drenos se citados)."
+            else ->
+                "EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; fisiológico nos não citados)."
         }
-        "hipoteses", "avaliacao" -> "Lista numerada (1., 2., 3.) com subitens a), b), c)."
-        "condutas" -> "Manejo por problema (fármaco/dose/via/dia ATB só se falado; alertas em CAIXA ALTA)."
+        "hipoteses", "avaliacao" -> if (templateId == "ps") {
+            "Hipóteses diagnósticas diretas e objetivas."
+        } else {
+            "Lista numerada (1., 2., 3.) com subitens a), b), c)."
+        }
+        "condutas" -> if (templateId == "ps") {
+            "Condutas diretas (medicações/exames/orientações/retorno; dose/via só se falada; alertas em CAIXA ALTA)."
+        } else {
+            "Manejo por problema (fármaco/dose/via/dia ATB só se falado; alertas em CAIXA ALTA)."
+        }
         "plano" -> "Condutas por problema (fármaco/dose/via só se falado), orientações clínicas, retorno e pendências (- ...)."
         "pendencias" -> "Lista com hífen (- ...) de exames, pareceres e reavaliações."
         "antecedentes" -> "Comorbidades, medicações habituais, pareceres, HF e hábitos clinicamente relevantes (só o citado)."
@@ -91,7 +113,7 @@ class DirectCloudClient {
                             add(buildJsonObject {
                                 put("id", b.id)
                                 put("title", b.title)
-                                put("hint", compactBlockHint(b.id, b.hint))
+                                put("hint", compactBlockHint(b.id, b.hint, tpl.id))
                             })
                         }
                     })
@@ -118,13 +140,13 @@ class DirectCloudClient {
                         })
                     })
                     add(buildJsonObject {
-                        put("text", "Ouça o áudio, filtre apenas o que é clinicamente pertinente à consulta (descartando conversa informal e amenidades), redija em linguagem médica técnica e concisa, escolha o template e retorne apenas JSON.")
+                        put("text", "Ouça o áudio com rigor anti-alucinação. Extraia APENAS fatos clínicos claramente audíveis e pertinentes à consulta (descartando conversa informal, ruído ou fala abafada). Se não houver conteúdo clínico claro, retorne blocks: [] e patientLabel: \"\". Retorne apenas JSON.")
                     })
                 })
             })
         })
         put("generationConfig", buildJsonObject {
-            put("temperature", 0.15)
+            put("temperature", 0.0)
             put("responseMimeType", "application/json")
             if (includeThinkingZero) {
                 put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
@@ -170,24 +192,63 @@ class DirectCloudClient {
     internal fun shouldSendThinkingZero(model: String): Boolean =
         !model.contains("flash-lite", ignoreCase = true)
 
-    fun processAndPublish(audioFile: File): Boolean {
+    private fun hasRealClinicalSubstance(blockMap: Map<String, String>): Boolean {
+        if (blockMap.isEmpty()) return false
+        val substantiveKeys = setOf(
+            "qp",
+            "hda",
+            "hpp",
+            "habitos_muc",
+            "subjetivo",
+            "evolucao_24h",
+            "hipoteses",
+            "avaliacao",
+            "condutas",
+            "plano",
+            "exames_complementares",
+            "antecedentes",
+            "pendencias",
+        )
+        if (blockMap.keys.any { it in substantiveKeys }) return true
+
+        // Se só veio exame físico/objetivo, só aceita se não for apenas o texto fisiológico padrão
+        val efText = (blockMap["exame_fisico"] ?: blockMap["objetivo"]).orEmpty().trim()
+        if (efText.isBlank()) return false
+        val looksLikeDefaultBoilerplate =
+            efText.contains("BEG", ignoreCase = true) &&
+                efText.contains("Glasgow 15", ignoreCase = true) &&
+                efText.contains("RCR", ignoreCase = true) &&
+                (efText.contains("MV+", ignoreCase = true) || efText.contains("MV PRESENTES", ignoreCase = true)) &&
+                (efText.contains("RHA+", ignoreCase = true) || efText.contains("RHA (+)", ignoreCase = true)) &&
+                (efText.contains("TEC < 3s", ignoreCase = true) || efText.contains("TEC <3S", ignoreCase = true))
+        return !looksLikeDefaultBoilerplate
+    }
+
+    @Synchronized
+    fun processAndPublish(audioFile: File): WearPublishOutcome {
         val apiKey = BuildConfig.GEMINI_API_KEY.trim()
         val sbUrl = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
         val sbKey = BuildConfig.SUPABASE_ANON_KEY.trim()
         require(apiKey.isNotBlank()) { "Gemini API Key não configurada no build." }
         require(sbUrl.isNotBlank() && sbKey.isNotBlank()) { "Supabase não configurado no build." }
 
+        if (!audioFile.exists() || audioFile.length() < WearAudioRecorder.MIN_AUDIO_BYTES) {
+            audioFile.delete()
+            return WearPublishOutcome.DISCARDED_NO_CLINICAL_DATA
+        }
+
         val templates = DefaultTemplates.all
         val audioBase64 = Base64.encodeToString(audioFile.readBytes(), Base64.NO_WRAP)
         val systemText = """
             Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown, sem saudações, sem placeholders).
-            1. FILTRO DE PERTINÊNCIA CLÍNICA (CRÍTICO): extraia APENAS fatos clinicamente úteis à consulta/evolução. DESCARTE integralmente conversa informal, amenidades, cumprimentos, histórias pessoais/familiares sem nexo médico, opiniões de leigos, interrupções, hesitações e repetições orais. Mantenha dado social/ocupacional só se tiver impacto clínico, epidemiológico ou na adesão/alta.
-            2. DIARIZAÇÃO E REDAÇÃO MÉDICA: separe Médico vs Paciente/Acompanhante. Converta fala coloquial em prosa médica técnica, concisa, coesa e impessoal em 3ª pessoa ("Refere...", "Nega...", "Em uso de..."), mantendo só a versão final em autocorreções.
-            3. SELEÇÃO: comando de voz explícito (remova o comando) ou inferência clínica. Siga style do template (CIRÚRGICA EF somente descrito; Clínica/PS/UTI/APS EF completo com fisiológico nos sistemas não citados).
-            4. TEXTO ÚNICO INTEGRADO: medicações, dias de ATB, alertas/suspensões (CAIXA ALTA) em CONDUTAS/PROGRAMAÇÃO e exames/pareceres em PENDÊNCIAS (ou P — PLANO na APS).
-            5. SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado.
-            6. ZERO REPETIÇÃO: nunca repita título do bloco nem fatos; quebras \n entre sistemas do EF e itens/subitens.
-            7. OMITA blocos vazios ou sem dados clínicos pertinentes (retorne blocks: [] se só houver conversa informal).
+            1. ANTI-ALUCINAÇÃO (CRÍTICO): transcreva e sintetize EXCLUSIVAMENTE o que foi claramente audível e compreendido no áudio. NUNCA invente queixas, sintomas, nomes, antecedentes, exames, diagnósticos, condutas ou sinais vitais. Se o áudio for silêncio, ruído de bolso/ambiente, fala distante/abafada/ininteligível ou apenas nome/cumprimentos sem conteúdo clínico real, retorne obrigatoriamente blocks: [] e patientLabel: "". Na dúvida sobre trecho abafado, omita em vez de adivinhar.
+            2. FILTRO DE PERTINÊNCIA CLÍNICA: extraia APENAS fatos clinicamente úteis à consulta/evolução. DESCARTE integralmente conversa informal, amenidades, cumprimentos, histórias pessoais sem nexo médico, opiniões de leigos, interrupções, hesitações e repetições orais.
+            3. DIARIZAÇÃO E REDAÇÃO MÉDICA: separe Médico vs Paciente/Acompanhante. Converta fala coloquial em prosa médica técnica, concisa, coesa e impessoal em 3ª pessoa ("Refere...", "Nega...", "Em uso de..."), mantendo só a versão final em autocorreções.
+            4. SELEÇÃO: comando de voz explícito (remova o comando) ou inferência clínica. Siga style do template (CIRÚRGICA EF somente descrito; Clínica/PS/UTI/APS EF completo fisiológico nos sistemas não citados SOMENTE quando houver conteúdo clínico real no áudio).
+            5. TEXTO ÚNICO INTEGRADO: medicações, dias de ATB, alertas/suspensões (CAIXA ALTA) em CONDUTAS/PROGRAMAÇÃO e exames/pareceres em PENDÊNCIAS (ou P — PLANO na APS).
+            6. SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado.
+            7. ZERO REPETIÇÃO: nunca repita título do bloco nem fatos; quebras \n entre sistemas do EF e itens/subitens.
+            8. OMITA blocos vazios ou sem dados clínicos pertinentes.
             TEMPLATES:${compactCatalogJson(templates)}
         """.trimIndent()
 
@@ -262,6 +323,12 @@ class DirectCloudClient {
             .associate { it.blockId to it.content.trim() }
         val rendered = ClinicalRenderer.renderEvolutionBlocks(chosenTemplate, blockMap)
 
+        // Evita publicar "pacientes fantasmas" quando só houve silêncio, ruído, conversa informal ou EF padrão isolado
+        if (rendered.isBlank() || !hasRealClinicalSubstance(blockMap)) {
+            audioFile.delete()
+            return WearPublishOutcome.DISCARDED_NO_CLINICAL_DATA
+        }
+
         val now = Instant.now()
         val safeMode = when (parsed.selectionMode.lowercase()) {
             "manual" -> "manual"
@@ -269,20 +336,23 @@ class DirectCloudClient {
             else -> "auto"
         }
 
+        // UUID determinístico por arquivo de áudio: retries nunca criam duplicatas/fantasmas no Supabase
+        val deterministicId = UUID.nameUUIDFromBytes(audioFile.name.toByteArray()).toString()
+
         val sbPayload = buildJsonObject {
-            put("id", UUID.randomUUID().toString())
+            put("id", deterministicId)
             put("user_id", "00000000-0000-0000-0000-000000000001")
             put("template_id", chosenTemplate.id)
             put("template_name", chosenTemplate.name)
             put("selection_mode", safeMode)
-            put("patient_label", parsed.patientLabel)
+            put("patient_label", parsed.patientLabel.trim())
             put("blocks_content", buildJsonObject {
                 for ((k, v) in blockMap) put(k, v)
             })
             put("rendered_text", rendered)
             put("source_device", "wear")
             put("audio_purged_at", now.toString())
-            put("expires_at", now.plus(3650, ChronoUnit.DAYS).toString())
+            put("expires_at", now.plus(24, ChronoUnit.HOURS).toString())
             put("created_at", now.toString())
             put("updated_at", now.toString())
         }.toString()
@@ -304,6 +374,6 @@ class DirectCloudClient {
 
         // Sucesso completo -> apaga o áudio local para nunca duplicar
         audioFile.delete()
-        return true
+        return WearPublishOutcome.PUBLISHED
     }
 }

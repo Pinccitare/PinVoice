@@ -13,7 +13,7 @@ android {
         applicationId = "com.pinvoice.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
+        versionCode = 100008 // faixa 100xxx para app celular
         versionName = "2.2.0"
     }
 

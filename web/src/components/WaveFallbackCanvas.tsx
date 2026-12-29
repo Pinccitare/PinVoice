@@ -185,7 +185,6 @@ export function WaveFallbackCanvas({ isLight, paused = false }: WaveFallbackCanv
     };
 
     const draw = (ts: number) => {
-      resize();
       const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.1) : 0.016;
       lastTs = ts;
       if (!pausedRef.current) {
@@ -246,6 +245,7 @@ export function WaveFallbackCanvas({ isLight, paused = false }: WaveFallbackCanv
       }
     };
 
+    resize();
     window.addEventListener('resize', onResize, { passive: true });
     rafId = requestAnimationFrame(draw);
 

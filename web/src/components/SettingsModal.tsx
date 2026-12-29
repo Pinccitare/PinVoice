@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Cloud, KeyRound, Keyboard, Shield, X } from 'lucide-react';
 import type { PinVoiceSettings } from '../types/clinical';
 
@@ -14,23 +15,49 @@ export function SettingsModal({
   onUpdate,
   onClose,
 }: SettingsModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-md">
-      <div className="pv-glass-strong flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-md"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pv-settings-title"
+        className="pv-glass-strong flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: 'var(--pv-border)' }}
         >
-          <h2 className="text-base font-bold" style={{ color: 'var(--pv-text)' }}>
+          <h2
+            id="pv-settings-title"
+            className="text-base font-bold"
+            style={{ color: 'var(--pv-text)' }}
+          >
             Configurações do PinVoice
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 transition hover:bg-slate-500/15 cursor-pointer"
-            style={{ color: 'var(--pv-text-muted)' }}
+            aria-label="Fechar configurações"
+            className="rounded-lg p-1.5 text-[var(--pv-text-muted)] transition hover:bg-slate-500/15 hover:text-[var(--pv-text)] cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -52,12 +79,14 @@ export function SettingsModal({
 
             <div>
               <label
+                htmlFor="pv-gemini-api-key"
                 className="mb-1 block text-xs"
                 style={{ color: 'var(--pv-text-secondary)' }}
               >
                 Gemini API Key (salva apenas neste navegador)
               </label>
               <input
+                id="pv-gemini-api-key"
                 type="password"
                 value={settings.geminiApiKey}
                 onChange={(e) => onUpdate({ geminiApiKey: e.target.value })}
@@ -68,12 +97,14 @@ export function SettingsModal({
 
             <div>
               <label
+                htmlFor="pv-gemini-model"
                 className="mb-1 block text-xs"
                 style={{ color: 'var(--pv-text-secondary)' }}
               >
                 Modelo Multimodal (thinkingBudget=0 ativado)
               </label>
               <select
+                id="pv-gemini-model"
                 value={settings.geminiModel}
                 onChange={(e) => onUpdate({ geminiModel: e.target.value })}
                 className="pv-input w-full rounded-lg px-3 py-2 text-xs outline-none"
@@ -168,20 +199,40 @@ export function SettingsModal({
             <p className="text-[11px]" style={{ color: 'var(--pv-text-muted)' }}>
               Sincroniza evoluções entre Relógio, Celular e PC automaticamente em background.
             </p>
-            <input
-              type="url"
-              value={settings.supabaseUrl}
-              onChange={(e) => onUpdate({ supabaseUrl: e.target.value })}
-              placeholder="https://seu-projeto.supabase.co"
-              className="pv-input w-full rounded-lg px-3 py-2 text-xs outline-none"
-            />
-            <input
-              type="password"
-              value={settings.supabaseAnonKey}
-              onChange={(e) => onUpdate({ supabaseAnonKey: e.target.value })}
-              placeholder="Supabase Publishable / Anon Key"
-              className="pv-input w-full rounded-lg px-3 py-2 font-mono text-xs outline-none"
-            />
+            <div>
+              <label
+                htmlFor="pv-supabase-url"
+                className="mb-1 block text-xs"
+                style={{ color: 'var(--pv-text-secondary)' }}
+              >
+                Supabase URL
+              </label>
+              <input
+                id="pv-supabase-url"
+                type="url"
+                value={settings.supabaseUrl}
+                onChange={(e) => onUpdate({ supabaseUrl: e.target.value })}
+                placeholder="https://seu-projeto.supabase.co"
+                className="pv-input w-full rounded-lg px-3 py-2 text-xs outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="pv-supabase-key"
+                className="mb-1 block text-xs"
+                style={{ color: 'var(--pv-text-secondary)' }}
+              >
+                Supabase Publishable / Anon Key
+              </label>
+              <input
+                id="pv-supabase-key"
+                type="password"
+                value={settings.supabaseAnonKey}
+                onChange={(e) => onUpdate({ supabaseAnonKey: e.target.value })}
+                placeholder="Supabase Publishable / Anon Key"
+                className="pv-input w-full rounded-lg px-3 py-2 font-mono text-xs outline-none"
+              />
+            </div>
           </section>
         </div>
 

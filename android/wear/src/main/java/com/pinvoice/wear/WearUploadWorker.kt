@@ -25,18 +25,35 @@ class WearUploadWorker(
     override suspend fun doWork(): Result {
         val filePath = inputData.getString(KEY_FILE_PATH) ?: return Result.failure()
         val file = File(filePath)
-        if (!file.exists() || file.length() == 0L) return Result.success()
+        if (!file.exists() || file.length() < WearAudioRecorder.MIN_AUDIO_BYTES) {
+            file.delete()
+            return Result.success()
+        }
+
+        // Descarta áudios órfãos com mais de 24h para nunca ressurgirem como "pacientes fantasmas"
+        val ageMs = System.currentTimeMillis() - file.lastModified()
+        if (ageMs > MAX_QUEUE_AGE_MS) {
+            file.delete()
+            return Result.success()
+        }
 
         return try {
             DirectCloudClient().processAndPublish(file)
             Result.success()
         } catch (_: Exception) {
-            Result.retry()
+            if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+                file.delete()
+                Result.failure()
+            } else {
+                Result.retry()
+            }
         }
     }
 
     companion object {
         const val KEY_FILE_PATH = "file_path"
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val MAX_QUEUE_AGE_MS = 24L * 60L * 60L * 1000L
 
         fun enqueue(context: Context, file: File) {
             val constraints = Constraints.Builder()

@@ -28,7 +28,7 @@ const CLINICAL_RESPONSE_SCHEMA: Schema = {
     },
     patientLabel: {
       type: Type.STRING,
-      description: 'Identificação curta do paciente/leito (ex: "João Elias - Leito 4") ou vazio se não citado.',
+      description: 'Identificação curta do paciente/leito se citada claramente no áudio, ou string vazia "" se não citada.',
     },
     blocks: {
       type: Type.ARRAY,
@@ -52,8 +52,20 @@ const CLINICAL_RESPONSE_SCHEMA: Schema = {
   required: ['selectedTemplateId', 'selectionMode', 'patientLabel', 'blocks'],
 };
 
-function compactBlockHint(blockId: string, hint: string): string {
+const PS_EF_DEFAULT =
+  '- GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO;\n- NEURO: GLASGOW 15;\n- ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS;\n- AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO;\n- ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL;\n- EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;';
+
+function compactBlockHint(blockId: string, hint: string, templateId?: string): string {
   // Evita repetir 4-5x os mesmos hints longos no catálogo JSON e evita truncar hints clínicos essenciais
+  if (blockId === 'qp') {
+    return 'Queixa principal concisa e tempo de evolução (apenas o citado).';
+  }
+  if (blockId === 'hpp') {
+    return 'História patológica pregressa (comorbidades, cirurgias, alergias citadas).';
+  }
+  if (blockId === 'habitos_muc') {
+    return 'Hábitos de vida e Medicações de Uso Contínuo (MUC) com posologias citadas.';
+  }
   if (blockId === 'cabecalho') {
     return 'Identificação objetiva (nome, idade, sexo, acompanhante/procedimento/DIH se citados).';
   }
@@ -70,15 +82,22 @@ function compactBlockHint(blockId: string, hint: string): string {
     return 'Resultados objetivos e datas de labs, imagem, ECG ou culturas citados.';
   }
   if (blockId === 'exame_fisico' || blockId === 'objetivo') {
+    if (templateId === 'ps' || hint.includes('EXAME FÍSICO PS')) {
+      return `EF PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão nos não citados): ${PS_EF_DEFAULT.replace(/\n/g, ' ')}`;
+    }
     return hint.includes('RESTRITO')
       ? 'EF RESTRITO: somente o descrito no áudio (FO/drenos se citados).'
       : 'EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; fisiológico nos não citados).';
   }
   if (blockId === 'hipoteses' || blockId === 'avaliacao') {
-    return 'Lista numerada (1., 2., 3.) com subitens a), b), c) por problema/comorbidade.';
+    return templateId === 'ps'
+      ? 'Hipóteses diagnósticas diretas e objetivas.'
+      : 'Lista numerada (1., 2., 3.) com subitens a), b), c) por problema/comorbidade.';
   }
   if (blockId === 'condutas') {
-    return 'Manejo por problema (fármaco/dose/via/dia ATB só se falado; alertas/suspensões em CAIXA ALTA).';
+    return templateId === 'ps'
+      ? 'Condutas diretas (medicações/exames/orientações/retorno; dose/via só se falada; alertas em CAIXA ALTA).'
+      : 'Manejo por problema (fármaco/dose/via/dia ATB só se falado; alertas/suspensões em CAIXA ALTA).';
   }
   if (blockId === 'plano') {
     return 'Condutas (fármaco/dose/via só se falado), orientações, retorno e pendências (- ...).';
@@ -97,7 +116,7 @@ function getStyleRule(lockedTemplateId: string | null): string {
     case 'cirurgica':
       return 'ESTILO CIRÚRGICA: direto (HDA+evolução juntas) + EF SOMENTE descrito no áudio (sem preencher sistemas não citados).';
     case 'ps':
-      return 'ESTILO PS: direto (HDA+evolução juntas) + EF COMPLETO fisiológico padrão nos sistemas não citados.';
+      return 'ESTILO PS: direto (QP, HDA, HPP, HÁBITOS/MUC, EX. FÍSICO padrão PS em 6 linhas com hífen em CAIXA ALTA, HD e CD).';
     case 'clinica':
       return 'ESTILO CLÍNICA: cronológico completo (HDA e Evolução 12h/24h separados) + EF COMPLETO fisiológico padrão nos não citados.';
     case 'uti':
@@ -105,7 +124,7 @@ function getStyleRule(lockedTemplateId: string | null): string {
     case 'aps':
       return 'ESTILO APS: método SOAP completo + EF COMPLETO fisiológico padrão nos não citados.';
     default:
-      return 'ESTILO: CIRÚRGICA direto (HDA+evolução juntas)+EF SOMENTE descrito; PS direto+EF COMPLETO; CLÍNICA cronológico completo+EF COMPLETO; UTI direto/cronológico+EF COMPLETO; APS SOAP+EF COMPLETO.';
+      return 'ESTILO: CIRÚRGICA direto (HDA+evolução juntas)+EF SOMENTE descrito; PS direto (QP/HDA/HPP/HÁBITOS-MUC/EX. FÍSICO PS/HD/CD); CLÍNICA cronológico completo+EF COMPLETO; UTI direto/cronológico+EF COMPLETO; APS SOAP+EF COMPLETO.';
   }
 }
 
@@ -126,7 +145,7 @@ export function buildClinicalSystemInstruction(
     ...(tpl.clinicalKeywords.length > 0 && !lockedTemplateId ? { kw: tpl.clinicalKeywords } : {}),
     blocks: tpl.blocks
       .filter((b) => b.enabled)
-      .map((b) => ({ id: b.id, title: b.title, hint: compactBlockHint(b.id, b.hint) })),
+      .map((b) => ({ id: b.id, title: b.title, hint: compactBlockHint(b.id, b.hint, tpl.id) })),
   }));
 
   const lockInstruction = lockedTemplateId
@@ -135,20 +154,24 @@ export function buildClinicalSystemInstruction(
 
   const lines = [
     'Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown, saudações ou placeholders).',
-    '1. FILTRO DE PERTINÊNCIA CLÍNICA (CRÍTICO): extraia APENAS fatos clinicamente úteis à consulta. DESCARTE conversa informal, amenidades, cumprimentos, histórias pessoais sem nexo médico, opiniões de leigos, interrupções, hesitações, vícios de linguagem e repetições orais. Mantenha dado social/ocupacional só se impactar diagnóstico, adesão ou alta.',
+    '1. ANTI-ALUCINAÇÃO E FILTRO DE PERTINÊNCIA CLÍNICA (CRÍTICO): transcreva APENAS fatos clinicamente úteis e claramente audíveis. NUNCA invente queixas, nomes, sintomas, exames ou EF. Em silêncio, ruído, fala abafada ou só conversa informal/cumprimentos, retorne blocks: [] e patientLabel: "". DESCARTE amenidades, histórias sem nexo médico, hesitações e repetições.',
     '2. DIARIZAÇÃO E REDAÇÃO MÉDICA: separe Médico vs Paciente/Acompanhante (queixas->HDA/Subjetivo; achados->EF/Objetivo; planos->Condutas/Plano). Converta fala coloquial em prosa médica concisa, coesa e impessoal em 3ª pessoa ("Refere", "Nega", "Em uso de"), com terminologia semiológica fiel. Em autocorreções, use só a versão final.',
     `3. ${lockInstruction} ${getStyleRule(lockedTemplateId)}`,
   ];
 
-  if (lockedTemplateId !== 'cirurgica') {
+  if (lockedTemplateId === 'ps') {
     lines.push(
-      '4. EF COMPLETO fisiológico padrão (para sistemas não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres.',
+      `4. EF COMPLETO PS (só se houver conteúdo clínico real; mantenha exatamente este formato em 6 linhas com hífen, substituindo pelos achados citados):\n${PS_EF_DEFAULT}`,
+    );
+  } else if (lockedTemplateId !== 'cirurgica') {
+    lines.push(
+      '4. EF COMPLETO fisiológico padrão (só se houver conteúdo clínico real; para sistemas não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres.',
     );
   }
 
   lines.push(
-    '5. TEXTO ÚNICO INTEGRADO (sem Copilot separado): medicações, doses, dias de ATB (ex: D4 Ceftriaxona), alertas/suspensões (CAIXA ALTA), exames e pareceres vão direto em CONDUTAS/PROGRAMAÇÃO e PENDÊNCIAS (ou P — PLANO na APS).',
-    '6. OMISSÃO ESTRITA DE BLOCOS VAZIOS (CRÍTICO): retorne em blocks APENAS blocos com dados clínicos pertinentes falados no áudio (se houver só conversa informal, retorne blocks: []). PROIBIDO escrever "Sem antecedentes", "Não informado" ou "N/A".',
+    '5. TEXTO ÚNICO INTEGRADO (sem Copilot separado): medicações, doses, dias de ATB (ex: D4 Ceftriaxona), alertas/suspensões (CAIXA ALTA), exames e pareceres vão direto em CONDUTAS/PROGRAMAÇÃO e PENDÊNCIAS (ou P — PLANO na APS; ou CD: no PS).',
+    '6. OMISSÃO ESTRITA DE BLOCOS VAZIOS (CRÍTICO): retorne em blocks APENAS blocos com dados clínicos pertinentes falados no áudio. PROIBIDO escrever "Sem antecedentes", "Não informado" ou "N/A".',
     '7. ESCRITA E SEGURANÇA: nunca repita título nem fatos; SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado; quebras \\n por sistema no EF, por item (1., 2., a), b)) em Hipóteses/Avaliação e por linha em Condutas/Pendências; siglas padrão (%, mmHg, bpm, BNF, RCR 2T, MV+, RHA+, TEC < 3s).',
     `TEMPLATES:${JSON.stringify(templatesCatalog)}`,
   );
@@ -422,13 +445,13 @@ export async function processClinicalAudioWithGemini(params: {
     apiKey,
     model,
     systemInstruction,
-    temperature: 0.15,
+    temperature: 0.0,
     contents: [
       {
         role: 'user',
         parts: [
           { inlineData: { mimeType, data: audioBase64 } },
-          { text: 'Ouça o áudio, filtre apenas o que é clinicamente pertinente à consulta (descartando conversa informal e amenidades), redija em linguagem médica técnica e concisa, escolha o template e retorne apenas JSON.' },
+          { text: 'Ouça o áudio com rigor anti-alucinação. Extraia APENAS fatos clínicos claramente audíveis e pertinentes à consulta (descartando conversa informal, ruído ou fala abafada). Se não houver conteúdo clínico claro, retorne blocks: [] e patientLabel: "". Retorne apenas JSON.' },
         ],
       },
     ],

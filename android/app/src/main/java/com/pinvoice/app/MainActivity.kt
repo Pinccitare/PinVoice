@@ -248,7 +248,8 @@ class MainActivity : ComponentActivity() {
                             copyTextForHospub(ev.id, ev.renderedText, hospubAscii) { copiedId = it }
                         },
                         onDeleteEvolution = { id -> deleteEvolutionEverywhere(id) },
-                        onClearShift = { clearShiftEverywhere() },
+                        onClearShiftLocal = { clearShiftLocalOnly() },
+                        onClearShiftCloud = { clearShiftEverywhere() },
                     )
                 }
             }
@@ -406,8 +407,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun clearShiftLocalOnly() {
+        lifecycleScope.launch {
+            getSharedPreferences("pinvoice_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .remove("dirty_evolution_ids")
+                .apply()
+            PinVoiceDatabase.getInstance(this@MainActivity).dao().clearAllEvolutions()
+            liveStatus = "Histórico limpo apenas neste aparelho."
+            liveStatusIsError = false
+        }
+    }
+
     private fun clearShiftEverywhere() {
         lifecycleScope.launch {
+            getSharedPreferences("pinvoice_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .remove("dirty_evolution_ids")
+                .apply()
             PinVoiceDatabase.getInstance(this@MainActivity).dao().clearAllEvolutions()
             liveStatus = "Plantão limpo."
             liveStatusIsError = false
@@ -576,6 +593,14 @@ class MainActivity : ComponentActivity() {
 
                 // Destruição imediata do áudio após HTTP 200
                 file.delete()
+
+                if (processed.renderedText.isBlank()) {
+                    liveStatus = "Nenhum dado clínico audível no áudio • descartado."
+                    liveStatusIsError = true
+                    isProcessing = false
+                    complementTargetId = null
+                    return@launch
+                }
 
                 val nowMs = System.currentTimeMillis()
                 val evolutionId = UUID.randomUUID().toString()
@@ -771,10 +796,12 @@ private fun PinVoicePhoneScreen(
     onOpenEditor: (EvolutionEntity) -> Unit,
     onCopyHospub: (EvolutionEntity) -> Unit,
     onDeleteEvolution: (String) -> Unit,
-    onClearShift: () -> Unit,
+    onClearShiftLocal: () -> Unit,
+    onClearShiftCloud: () -> Unit,
 ) {
     var recSeconds by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(isRecording) {
         if (isRecording) {
@@ -808,6 +835,54 @@ private fun PinVoicePhoneScreen(
         focusedContainerColor = palette.inputBg,
         unfocusedContainerColor = palette.inputBg,
     )
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = palette.glassStrong,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Limpar histórico do plantão?", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Text(
+                    "Apagar na nuvem remove os registros do PC, celular e relógio. Se preferir, limpe apenas neste aparelho.",
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            showClearConfirm = false
+                            onClearShiftCloud()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = WaveColors.Crimson),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Apagar na nuvem", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showClearConfirm = false
+                            onClearShiftLocal()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Só neste aparelho", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    TextButton(
+                        onClick = { showClearConfirm = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Cancelar", color = palette.textMuted, maxLines = 1)
+                    }
+                }
+            },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -999,7 +1074,7 @@ private fun PinVoicePhoneScreen(
 
                 if (evolutions.isNotEmpty()) {
                     OutlinedButton(
-                        onClick = onClearShift,
+                        onClick = { showClearConfirm = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                     ) {

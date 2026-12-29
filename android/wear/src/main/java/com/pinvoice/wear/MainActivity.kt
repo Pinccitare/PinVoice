@@ -111,8 +111,8 @@ class MainActivity : ComponentActivity() {
                 onTapScreen = {
                     when (phase) {
                         WearPhase.RECORDING -> stopAndSendDirect()
-                        WearPhase.IDLE, WearPhase.SENT, WearPhase.QUEUED -> startCapture()
-                        WearPhase.SENDING -> Unit
+                        WearPhase.IDLE -> startCapture()
+                        WearPhase.SENDING, WearPhase.SENT, WearPhase.QUEUED -> Unit
                     }
                 },
             )
@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (phase == WearPhase.RECORDING) {
             stopAndSendDirect()
-        } else if (phase != WearPhase.SENDING) {
+        } else if (phase == WearPhase.IDLE) {
             startCapture()
         }
     }
@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PinVoice::WearUpload")
-            wl.acquire(35_000L)
+            wl.acquire(55_000L)
             val result = try {
                 withContext(Dispatchers.IO) {
                     runCatching { cloudClient.processAndPublish(file) }
@@ -163,11 +163,21 @@ class MainActivity : ComponentActivity() {
                 if (wl.isHeld) wl.release()
             }
 
-            result.onSuccess {
-                phase = WearPhase.SENT
-                statusHint = "✓"
-                delay(900)
-                finish()
+            result.onSuccess { outcome ->
+                when (outcome) {
+                    WearPublishOutcome.PUBLISHED -> {
+                        phase = WearPhase.SENT
+                        statusHint = "✓"
+                        delay(900)
+                        finish()
+                    }
+                    WearPublishOutcome.DISCARDED_NO_CLINICAL_DATA -> {
+                        phase = WearPhase.IDLE
+                        statusHint = "Sem dados"
+                        delay(1400)
+                        finish()
+                    }
+                }
             }.onFailure { err ->
                 // Mostra motivo curto (ex.: Timeout / Sem rede) e enfileira retry automático
                 WearUploadWorker.enqueue(this@MainActivity, file)

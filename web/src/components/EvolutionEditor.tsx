@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Check,
   Copy,
@@ -49,6 +50,7 @@ interface EvolutionEditorProps {
   recordingSeconds: number;
   copyPulseTimestamp: number;
   latestTextRef?: MutableRefObject<LatestEditorTextSnapshot | null>;
+  className?: string;
   onStartComplement: (evolutionId: string) => void;
   onStopComplement: () => void;
   onCancelComplement: () => void;
@@ -56,6 +58,7 @@ interface EvolutionEditorProps {
   onUpdateRawText: (evolutionId: string, text: string) => void | Promise<void>;
   onSwitchTemplate: (evolutionId: string, targetTemplateId: string) => void;
   onCopied: () => void;
+  onCopyError?: (message: string) => void;
 }
 
 function formatTimer(totalSec: number): string {
@@ -76,6 +79,7 @@ export function EvolutionEditor({
   recordingSeconds,
   copyPulseTimestamp,
   latestTextRef,
+  className = '',
   onStartComplement,
   onStopComplement,
   onCancelComplement,
@@ -83,10 +87,13 @@ export function EvolutionEditor({
   onUpdateRawText,
   onSwitchTemplate,
   onCopied,
+  onCopyError,
 }: EvolutionEditorProps) {
   const [viewMode, setViewMode] = useState<'text' | 'blocks'>('text');
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [touchedBlockIds, setTouchedBlockIds] = useState<Set<string>>(() => new Set());
 
   // Estado local síncrono para evitar que o cursor pule durante edições no meio do texto
   const [localText, setLocalText] = useState(evolution?.renderedText ?? '');
@@ -94,12 +101,14 @@ export function EvolutionEditor({
     evolution?.blocksContent ?? {},
   );
   const saveTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const typingResetTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<PendingSave | null>(null);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const editGenerationRef = useRef(0);
   const isUserTypingRef = useRef(false);
   const lastEvolutionIdRef = useRef<string | null>(evolution?.id ?? null);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
 
   const onUpdateBlockRef = useRef(onUpdateBlock);
   const onUpdateRawTextRef = useRef(onUpdateRawText);
@@ -155,6 +164,8 @@ export function EvolutionEditor({
       isUserTypingRef.current = false;
       setLocalText('');
       setLocalBlocks({});
+      setActiveBlockId(null);
+      setTouchedBlockIds(new Set());
       lastEvolutionIdRef.current = null;
       if (latestTextRef) {
         latestTextRef.current = null;
@@ -170,6 +181,8 @@ export function EvolutionEditor({
         typingResetTimerRef.current = null;
       }
       isUserTypingRef.current = false;
+      setActiveBlockId(null);
+      setTouchedBlockIds(new Set());
     }
 
     if (switchedEvolution || !isUserTypingRef.current) {
@@ -188,10 +201,36 @@ export function EvolutionEditor({
   useEffect(() => {
     if (copyPulseTimestamp > 0) {
       setCopied(true);
-      const t = window.setTimeout(() => setCopied(false), 2000);
-      return () => window.clearTimeout(t);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     }
   }, [copyPulseTimestamp]);
+
+  useEffect(() => {
+    if (!showSwitcher) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setShowSwitcher(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowSwitcher(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showSwitcher]);
 
   useEffect(() => {
     return () => {
@@ -199,6 +238,10 @@ export function EvolutionEditor({
       if (typingResetTimerRef.current !== null) {
         window.clearTimeout(typingResetTimerRef.current);
         typingResetTimerRef.current = null;
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
     };
   }, []);
@@ -286,7 +329,7 @@ export function EvolutionEditor({
 
   if (streamingText !== null) {
     return (
-      <div className="pv-glass-strong flex flex-col rounded-2xl overflow-hidden">
+      <div className={`pv-glass-strong flex flex-col rounded-2xl overflow-hidden ${className}`}>
         <div
           className="flex items-center justify-between gap-2 border-b px-4 py-3"
           style={{ borderColor: 'var(--pv-border)' }}
@@ -315,7 +358,7 @@ export function EvolutionEditor({
 
   if (!evolution) {
     return (
-      <div className="pv-glass flex min-h-[380px] flex-col items-center justify-center rounded-2xl border-dashed p-8 text-center">
+      <div className={`pv-glass flex min-h-[380px] flex-col items-center justify-center rounded-2xl border-dashed p-8 text-center ${className}`}>
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4F67B8]/25 via-[#2B7BBB]/20 to-[#0D9488]/25 text-[#0D9488]">
           <FileText className="h-6 w-6" />
         </div>
@@ -337,9 +380,21 @@ export function EvolutionEditor({
 
   const filledBlocks = activeTemplate
     ? activeTemplate.blocks.filter(
-        (b) => b.enabled && !isBlockContentEmpty(evolution.blocksContent[b.id]),
+        (b) =>
+          b.enabled &&
+          (!isBlockContentEmpty(localBlocks[b.id]) ||
+            !isBlockContentEmpty(evolution.blocksContent[b.id]) ||
+            b.id === activeBlockId ||
+            touchedBlockIds.has(b.id)),
       )
     : [];
+
+  const renderedFromBlocks = activeTemplate
+    ? renderEvolutionBlocks(activeTemplate, localBlocks)
+    : '';
+  const isFreeTextDiverged =
+    Boolean(activeTemplate) &&
+    localText.trim() !== renderedFromBlocks.trim();
 
   const selectionTag =
     evolution.selectionMode === 'auto'
@@ -352,14 +407,24 @@ export function EvolutionEditor({
     const clean = sanitizeForHospub(localText, {
       asciiOnly: hospubAsciiMode,
     });
-    await navigator.clipboard.writeText(clean);
-    setCopied(true);
-    onCopied();
-    window.setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(clean);
+      setCopied(true);
+      onCopied();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    } catch {
+      onCopyError?.('Não foi possível copiar para a área de transferência.');
+    }
   };
 
   return (
-    <div className="pv-glass flex flex-col overflow-hidden rounded-2xl">
+    <div className={`pv-glass flex flex-col overflow-hidden rounded-2xl ${className}`}>
       {/* Barra superior da Evolução */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
@@ -371,6 +436,7 @@ export function EvolutionEditor({
         <div className="flex flex-wrap items-center gap-2">
           {/* Selo Modelo + [Trocar] */}
           <div
+            ref={switcherRef}
             className="relative flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs"
             style={{
               backgroundColor: 'var(--pv-bg-pill)',
@@ -384,6 +450,8 @@ export function EvolutionEditor({
             <button
               type="button"
               disabled={isReformatting}
+              aria-expanded={showSwitcher}
+              aria-haspopup="menu"
               onClick={() => setShowSwitcher((v) => !v)}
               className="ml-1 inline-flex items-center gap-1 rounded bg-[#2B7BBB]/20 px-1.5 py-0.5 text-[11px] font-semibold text-[#2B7BBB] transition hover:bg-[#2B7BBB] hover:text-white cursor-pointer disabled:opacity-50"
             >
@@ -397,6 +465,7 @@ export function EvolutionEditor({
 
             {showSwitcher && (
               <div
+                role="menu"
                 className="pv-glass-strong absolute left-0 top-full z-20 mt-1.5 w-52 rounded-xl p-1.5 shadow-2xl"
               >
                 <p
@@ -409,13 +478,13 @@ export function EvolutionEditor({
                   <button
                     key={tpl.id}
                     type="button"
+                    role="menuitem"
                     disabled={tpl.id === evolution.templateId}
                     onClick={() => {
                       setShowSwitcher(false);
                       onSwitchTemplate(evolution.id, tpl.id);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-[#2B7BBB] hover:text-white disabled:opacity-40 cursor-pointer"
-                    style={{ color: 'var(--pv-text)' }}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--pv-text)] transition hover:bg-[#2B7BBB] hover:text-white disabled:opacity-40 cursor-pointer"
                   >
                     <span>{tpl.name}</span>
                     {tpl.id === evolution.templateId && (
@@ -455,6 +524,7 @@ export function EvolutionEditor({
                 type="button"
                 onClick={onCancelComplement}
                 title="Cancelar complemento"
+                aria-label="Cancelar complemento"
                 className="rounded p-1 text-red-400 hover:bg-red-500/20 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
@@ -487,26 +557,26 @@ export function EvolutionEditor({
           >
             <button
               type="button"
+              aria-pressed={viewMode === 'text'}
               onClick={() => setViewMode('text')}
               className={`flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                viewMode === 'text' ? 'bg-[#2B7BBB] text-white' : ''
+                viewMode === 'text'
+                  ? 'bg-[#2B7BBB] text-white'
+                  : 'text-[var(--pv-text-muted)] hover:text-[var(--pv-text)]'
               }`}
-              style={
-                viewMode === 'text' ? undefined : { color: 'var(--pv-text-muted)' }
-              }
             >
               <FileText className="h-3 w-3" />
               <span>Texto</span>
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'blocks'}
               onClick={() => setViewMode('blocks')}
               className={`flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                viewMode === 'blocks' ? 'bg-[#2B7BBB] text-white' : ''
+                viewMode === 'blocks'
+                  ? 'bg-[#2B7BBB] text-white'
+                  : 'text-[var(--pv-text-muted)] hover:text-[var(--pv-text)]'
               }`}
-              style={
-                viewMode === 'blocks' ? undefined : { color: 'var(--pv-text-muted)' }
-              }
             >
               <Layers className="h-3 w-3" />
               <span>Blocos ({filledBlocks.length})</span>
@@ -531,7 +601,7 @@ export function EvolutionEditor({
                   : 'Copiar p/ Hospub'}
             </span>
             {!copied && (
-              <kbd className="pv-kbd ml-0.5 hidden text-white/90 xl:inline-flex">
+              <kbd className="pv-kbd pv-kbd-on-dark ml-0.5 hidden xl:inline-flex">
                 Ctrl+Shift+C
               </kbd>
             )}
@@ -548,6 +618,7 @@ export function EvolutionEditor({
               onChange={(e) => handleRawTextChange(e.target.value)}
               rows={19}
               spellCheck
+              aria-label="Texto da evolução clínica"
               className="pv-input w-full resize-y rounded-xl p-4 font-sans text-[14.5px] leading-[1.68] tracking-[0.005em] outline-none transition"
             />
             <div
@@ -563,31 +634,62 @@ export function EvolutionEditor({
           </>
         ) : (
           <div className="space-y-3">
+            {isFreeTextDiverged && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-xl border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-3 py-2.5 text-[11px] font-medium text-[#F59E0B]"
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  O texto livre difere dos blocos. Editar um bloco aqui substituirá ajustes feitos na aba Texto.
+                </span>
+              </div>
+            )}
+
             {filledBlocks.length === 0 ? (
               <p className="text-xs" style={{ color: 'var(--pv-text-muted)' }}>
                 Nenhum bloco estruturado preenchido. Use a aba Texto para editar livremente.
               </p>
             ) : (
-              filledBlocks.map((block) => (
-                <div
-                  key={block.id}
-                  className="rounded-xl border p-3"
-                  style={{
-                    backgroundColor: 'var(--pv-bg-pill)',
-                    borderColor: 'var(--pv-border)',
-                  }}
-                >
-                  <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#0D9488]">
-                    {block.title}
-                  </label>
-                  <textarea
-                    value={localBlocks[block.id] ?? ''}
-                    onChange={(e) => handleBlockChange(block.id, e.target.value)}
-                    rows={3}
-                    className="pv-input w-full resize-y rounded-lg p-2.5 text-sm leading-relaxed outline-none"
-                  />
-                </div>
-              ))
+              filledBlocks.map((block) => {
+                const blockInputId = `pv-block-${block.id}`;
+                return (
+                  <div
+                    key={block.id}
+                    className="rounded-xl border p-3"
+                    style={{
+                      backgroundColor: 'var(--pv-bg-pill)',
+                      borderColor: 'var(--pv-border)',
+                    }}
+                  >
+                    <label
+                      htmlFor={blockInputId}
+                      className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#0D9488]"
+                    >
+                      {block.title}
+                    </label>
+                    <textarea
+                      id={blockInputId}
+                      value={localBlocks[block.id] ?? ''}
+                      onFocus={() => setActiveBlockId(block.id)}
+                      onBlur={() =>
+                        setActiveBlockId((curr) => (curr === block.id ? null : curr))
+                      }
+                      onChange={(e) => {
+                        setTouchedBlockIds((prev) => {
+                          if (prev.has(block.id)) return prev;
+                          const next = new Set(prev);
+                          next.add(block.id);
+                          return next;
+                        });
+                        handleBlockChange(block.id, e.target.value);
+                      }}
+                      rows={3}
+                      className="pv-input w-full resize-y rounded-lg p-2.5 text-sm leading-relaxed outline-none"
+                    />
+                  </div>
+                );
+              })
             )}
             <p className="text-[11px]" style={{ color: 'var(--pv-text-muted)' }}>
               Blocos sem dados falados no áudio foram omitidos automaticamente. Apagar o texto

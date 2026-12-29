@@ -49,11 +49,16 @@ data class EvolutionPayload(
 object ClinicalRenderer {
     private val emptyPatterns = listOf(
         Regex("^n[aã]o\\s+(informad[oa]s?|mencionad[oa]s?|relatad[oa]s?|referid[oa]s?|descrit[oa]s?|avaliad[oa]s?|citad[oa]s?|identificad[oa]s?|aplic[aá]vel)\\.?$", RegexOption.IGNORE_CASE),
-        Regex("^(sem|nenhum[a]?|n[aã]o\\s+h[aá]|n[aã]o\\s+foram)\\s+.{0,60}(relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|pertinentes?|no\\s+[aá]udio)\\.?$", RegexOption.IGNORE_CASE),
+        Regex("^(sem|nenhum[a]?|n[aã]o\\s+h[aá])\\s+(dados?|informa[cç](?:[aã]o|[oõ]es)|registros?|relatos?|antecedentes?|exames?|pend[eê]ncias?|condutas?|detalhes?|conte[uú]do)(?:\\s+(?:cl[ií]nic[oa]s?|complementares?|adicionais?|pertinentes?|relevantes?|espec[ií]fic[oa]s?|pessoais?|familiares?|patol[oó]gic[oa]s?|pr[eé]vi[oa]s?))*(?:\\s+(?:relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|fornecid[oa]s?))?(?:\\s+no\\s+[aá]udio)?\\.?$", RegexOption.IGNORE_CASE),
+        Regex("^n[aã]o\\s+foram\\s+(?:relatad[oa]s?|mencionad[oa]s?|citad[oa]s?|descrit[oa]s?|informad[oa]s?|identificad[oa]s?|fornecid[oa]s?)\\s+(dados?|informa[cç](?:[aã]o|[oõ]es)|registros?|relatos?|antecedentes?|exames?|pend[eê]ncias?|condutas?|detalhes?)(?:\\s+(?:cl[ií]nic[oa]s?|complementares?|adicionais?|pertinentes?|relevantes?|pessoais?|familiares?|patol[oó]gic[oa]s?|pr[eé]vi[oa]s?))*(?:\\s+no\\s+[aá]udio)?\\.?$", RegexOption.IGNORE_CASE),
         Regex("^sem\\s+(dados(\\s+cl[ií]nicos)?|informa[cç][oõ]es(\\s+cl[ií]nicas)?|relato|queixas|antecedentes|exames(\\s+complementares)?|pend[eê]ncias|condutas)\\.?$", RegexOption.IGNORE_CASE),
         Regex("^(apenas|somente)\\s+(conversa|di[aá]logo|bate-papo|sauda[cç][oõ]es)(\\s+\\w+){0,4}\\.?$", RegexOption.IGNORE_CASE),
         Regex("^n/?a\\.?$", RegexOption.IGNORE_CASE),
         Regex("^-+$"),
+    )
+
+    private val emojiPattern = Regex(
+        "[\\u2600-\\u27BF\\uFE0E\\uFE0F\\u200D\\u20E3]|[\\uD83C-\\uD83F][\\uDC00-\\uDFFF]",
     )
 
     fun isBlockEmpty(value: String?): Boolean {
@@ -75,12 +80,16 @@ object ClinicalRenderer {
                 val raw = blocksContent[block.id]?.trim()
                 if (isBlockEmpty(raw)) return@mapNotNull null
                 val title = block.title.trim()
-                val titlePattern = Regex("^${Regex.escape(title)}\\s*[:\\-—–]?\\s*", RegexOption.IGNORE_CASE)
+                val titlePattern = if (title.endsWith(":")) {
+                    Regex("^${Regex.escape(title)}\\s*", RegexOption.IGNORE_CASE)
+                } else {
+                    Regex("^${Regex.escape(title)}\\s*[:\\-—–]?\\s*", RegexOption.IGNORE_CASE)
+                }
                 var cleanBody = raw!!.replaceFirst(titlePattern, "").trim()
                 if (block.id == "exame_fisico" || block.id == "objetivo") {
                     cleanBody = cleanBody
-                        .replaceFirst(Regex("^exame\\s+f[ií]sico\\s*[:\\-—–]?\\s*", RegexOption.IGNORE_CASE), "")
-                        .replace(Regex("([^\\n])\\s+(Geral|Neuro|SSVV|ACV|AR|ABD|EXT|Pele|Ferida Operat[oó]ria|FO|Drenos)\\s*:", RegexOption.IGNORE_CASE), "$1\n$2:")
+                        .replaceFirst(Regex("^ex(?:ame|\\.)?\\s+f[ií]sico\\s*(?::\\s*|(?![\\-—–]\\s))", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("([^\\n-])\\s+(-\\s*)?(Geral|Neuro|SSVV|ACV|AR|ABD|EXT|Pele|Ferida Operat[oó]ria|FO|Drenos)\\s*:", RegexOption.IGNORE_CASE), "$1\n$2$3:")
                 }
                 if (block.id == "hipoteses" || block.id == "avaliacao") {
                     cleanBody = cleanBody
@@ -100,18 +109,41 @@ object ClinicalRenderer {
             .replace("\r\n", "\n")
             .replace("\r", "\n")
             .replace(Regex("^#{1,6}\\s+", RegexOption.MULTILINE), "")
-            .replace(Regex("\\*\\*(.*?)\\*\\*"), "$1")
-            .replace(Regex("__(.*?)__"), "$1")
+            .replace(Regex("\\*\\*(.*?)\\*\\*", RegexOption.DOT_MATCHES_ALL), "$1")
+            .replace(Regex("__(.*?)__", RegexOption.DOT_MATCHES_ALL), "$1")
             .replace(Regex("`([^`]+)`"), "$1")
+            .replace(Regex("^[•▪▫●◦]\\s*", RegexOption.MULTILINE), "- ")
             .replace("—", "-")
             .replace("–", "-")
+            .replace(Regex("[“”]"), "\"")
+            .replace(Regex("[‘’]"), "'")
+            .replace(emojiPattern, "")
 
         if (asciiOnly) {
+            out = out
+                .replace(Regex("[µμ][ \\t\\u00A0]*g\\b"), "mcg")
+                .replace(Regex("[µμ](?=[a-zA-Z])"), "u")
+                .replace(Regex("[µμ]"), "mcg")
+                .replace("≥", ">=")
+                .replace("≤", "<=")
+                .replace("±", "+/-")
+                .replace("°", "o")
+                .replace("²", "2")
+                .replace("³", "3")
+                .replace("→", "->")
+                .replace("×", "x")
+                .replace("÷", "/")
+                .replace("≈", "~")
+                .replace("≠", "!=")
+                .replace("·", ".")
             out = Normalizer.normalize(out, Normalizer.Form.NFD)
                 .replace(Regex("[\\u0300-\\u036f]"), "")
                 .replace(Regex("[^\\x20-\\x7E\\n\\t]"), "")
         }
 
-        return out.replace(Regex("\\n{3,}"), "\n\n").trim()
+        return out
+            .replace(Regex("[ \\t]+\\n"), "\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
     }
 }

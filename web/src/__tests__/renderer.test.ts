@@ -5,6 +5,7 @@ import {
   isBlockContentEmpty,
   renderEvolutionBlocks,
   sanitizeForHospub,
+  stripLeadingBlockTitle,
 } from '../lib/renderer';
 
 describe('renderer — omissão de blocos vazios e ordem customizada', () => {
@@ -19,6 +20,18 @@ describe('renderer — omissão de blocos vazios e ordem customizada', () => {
     expect(isBlockContentEmpty('Sem dados clínicos.')).toBe(true);
     expect(isBlockContentEmpty('Apenas conversa informal.')).toBe(true);
     expect(isBlockContentEmpty('N/A')).toBe(true);
+    expect(isBlockContentEmpty('---')).toBe(true);
+    expect(isBlockContentEmpty('Paciente afebril, eupneico.')).toBe(false);
+  });
+
+  it('preserva negativas clínicas reais e não as trata como blocos vazios', () => {
+    expect(isBlockContentEmpty('Nenhuma alergia relatada.')).toBe(false);
+    expect(isBlockContentEmpty('Sem dor torácica relatada.')).toBe(false);
+    expect(
+      isBlockContentEmpty('Não há sinais de infecção ou alterações pertinentes.'),
+    ).toBe(false);
+    expect(isBlockContentEmpty('Sem febre, tosse ou dispneia relatados.')).toBe(false);
+    expect(isBlockContentEmpty('Nenhuma alteração em exames citados.')).toBe(false);
     expect(isBlockContentEmpty('Paciente afebril, eupneico.')).toBe(false);
   });
 
@@ -56,6 +69,19 @@ describe('renderer — omissão de blocos vazios e ordem customizada', () => {
     });
     expect(filtered).toEqual({ identificacao: 'Maria, 32a' });
   });
+
+  it('remove título duplicado com variações de travessão e hífen no início do bloco', () => {
+    expect(stripLeadingBlockTitle('S — SUBJETIVO', 'S-SUBJETIVO: Paciente')).toBe(
+      'Paciente',
+    );
+    expect(stripLeadingBlockTitle('S — SUBJETIVO', 'S — SUBJETIVO: Paciente')).toBe(
+      'Paciente',
+    );
+    expect(stripLeadingBlockTitle('S — SUBJETIVO', 'S - SUBJETIVO: Paciente')).toBe(
+      'Paciente',
+    );
+  });
+
   it('remove título duplicado no início do bloco e normaliza quebras de linha no exame físico e hipóteses', () => {
     const aps = DEFAULT_TEMPLATES.find((t) => t.id === 'aps')!;
     const rendered = renderEvolutionBlocks(aps, {
@@ -84,6 +110,30 @@ describe('renderer — omissão de blocos vazios e ordem customizada', () => {
     expect(rendered).toContain('Paciente refere cefaleia frontal há 3 dias.');
     expect(rendered).toContain('- Solicitar hemograma\n- Reavaliar em 24h');
   });
+
+  it('renderiza o formato PS (QP, HDA, HPP, HÁBITOS/MUC, EX. FÍSICO com hífens, HD e CD)', () => {
+    const ps = DEFAULT_TEMPLATES.find((t) => t.id === 'ps')!;
+    const rendered = renderEvolutionBlocks(ps, {
+      qp: 'Dor abdominal há 1 dia.',
+      hda: 'Refere dor em epigástrio de início súbito.',
+      hpp: 'HAS.',
+      habitos_muc: 'Losartana 50mg/dia.',
+      exame_fisico:
+        'EX. FÍSICO: - GERAL: BEG, EUPNEICO; - NEURO: GLASGOW 15; - ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE',
+      hipoteses: 'Dispepsia aguda.',
+      condutas: 'Omeprazol EV e reavaliação.',
+    });
+
+    expect(rendered).toContain('QP:\nDor abdominal há 1 dia.');
+    expect(rendered).toContain('HDA:\nRefere dor em epigástrio de início súbito.');
+    expect(rendered).toContain('HPP:\nHAS.');
+    expect(rendered).toContain('HÁBITOS/MUC:\nLosartana 50mg/dia.');
+    expect(rendered).toContain(
+      'EX. FÍSICO:\n- GERAL: BEG, EUPNEICO;\n- NEURO: GLASGOW 15;\n- ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE',
+    );
+    expect(rendered).toContain('HD:\nDispepsia aguda.');
+    expect(rendered).toContain('CD:\nOmeprazol EV e reavaliação.');
+  });
 });
 
 describe('sanitizeForHospub', () => {
@@ -93,9 +143,29 @@ describe('sanitizeForHospub', () => {
     expect(clean).toBe('EXAME FÍSICO\n- PA 120x80 - FC 76 bpm\nD4 Ceftriaxona');
   });
 
+  it('remove bold/sublinhado multilinha sem perder texto', () => {
+    const dirty = '**bold\ntext** e __mais\ndetalhes__';
+    expect(sanitizeForHospub(dirty)).toBe('bold\ntext e mais\ndetalhes');
+  });
+
   it('remove diacríticos e caracteres não-ASCII quando asciiOnly = true', () => {
     const text = 'IDENTIFICAÇÃO:\nEvolução clínica — atenção à função hepática.';
     const ascii = sanitizeForHospub(text, { asciiOnly: true });
     expect(ascii).toBe('IDENTIFICACAO:\nEvolucao clinica - atencao a funcao hepatica.');
+  });
+
+  it('translitera símbolos clínicos sem corromper doses/operadores quando asciiOnly = true', () => {
+    const text =
+      'Levotiroxina 50 µg/dia (μg), SpO2 ≥ 95%, leucócitos ≤ 3, K ± 0,1, SC 1,8 m², vol 10 cm³, Tax 38,5°C → alta. 2 × 3 ÷ 1 ≈ 6 ≠ 5 · ok.';
+    const ascii = sanitizeForHospub(text, { asciiOnly: true });
+    expect(ascii).toBe(
+      'Levotiroxina 50 mcg/dia (mcg), SpO2 >= 95%, leucocitos <= 3, K +/- 0,1, SC 1,8 m2, vol 10 cm3, Tax 38,5oC -> alta. 2 x 3 / 1 ~ 6 != 5 . ok.',
+    );
+  });
+
+  it('preserva prefixo micro em unidades não-grama quando asciiOnly = true', () => {
+    expect(sanitizeForHospub('10 µL e 50 µmol/L', { asciiOnly: true })).toBe(
+      '10 uL e 50 umol/L',
+    );
   });
 });

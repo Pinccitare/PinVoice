@@ -126,6 +126,12 @@
   line-height: 1.4;
 }
 
+.pv-kbd-on-dark {
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
 @keyframes pvEnter {
   from {
     opacity: 0;

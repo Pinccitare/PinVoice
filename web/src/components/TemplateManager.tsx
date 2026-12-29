@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -41,13 +41,35 @@ export function TemplateManager({
     templates[0] ? structuredClone(templates[0]) : null,
   );
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open && !draft && templates.length > 0) {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open) return;
+
+    if (justOpened) {
+      const preferred =
+        templates.find((t) => t.id === selectedId) ?? templates[0] ?? null;
+      setSelectedId(preferred?.id ?? '');
+      setDraft(preferred ? structuredClone(preferred) : null);
+    } else if (!draft && templates.length > 0) {
       setSelectedId(templates[0].id);
       setDraft(structuredClone(templates[0]));
     }
-  }, [open, draft, templates]);
+  }, [open, draft, templates, selectedId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -151,15 +173,29 @@ export function TemplateManager({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-md">
-      <div className="pv-glass-strong flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-md"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pv-templates-title"
+        className="pv-glass-strong flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+      >
         {/* Header */}
         <div
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: 'var(--pv-border)' }}
         >
           <div>
-            <h2 className="text-base font-bold" style={{ color: 'var(--pv-text)' }}>
+            <h2
+              id="pv-templates-title"
+              className="text-base font-bold"
+              style={{ color: 'var(--pv-text)' }}
+            >
               Gerenciador de Templates e Blocos
             </h2>
             <p className="text-xs" style={{ color: 'var(--pv-text-muted)' }}>
@@ -169,8 +205,8 @@ export function TemplateManager({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 hover:bg-slate-500/15 cursor-pointer"
-            style={{ color: 'var(--pv-text-muted)' }}
+            aria-label="Fechar gerenciador de templates"
+            className="rounded-lg p-1.5 text-[var(--pv-text-muted)] transition hover:bg-slate-500/15 hover:text-[var(--pv-text)] cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -203,12 +239,12 @@ export function TemplateManager({
                     key={tpl.id}
                     type="button"
                     onClick={() => selectTemplate(tpl)}
+                    aria-current={isSelected ? 'true' : undefined}
                     className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition cursor-pointer ${
                       isSelected
                         ? 'border border-[#0D9488]/55 bg-[#0D9488]/15 text-[#0D9488]'
-                        : 'hover:bg-[#2B7BBB]/10'
+                        : 'text-[var(--pv-text)] hover:bg-[#2B7BBB]/10'
                     }`}
-                    style={isSelected ? undefined : { color: 'var(--pv-text)' }}
                   >
                     <span className="truncate">{tpl.name}</span>
                     <span className="text-[10px]" style={{ color: 'var(--pv-text-muted)' }}>
@@ -226,12 +262,14 @@ export function TemplateManager({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label
+                    htmlFor="pv-template-name"
                     className="mb-1 block text-[11px] font-semibold uppercase tracking-wider"
                     style={{ color: 'var(--pv-text-muted)' }}
                   >
                     Nome do Template
                   </label>
                   <input
+                    id="pv-template-name"
                     type="text"
                     value={draft.name}
                     onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -240,12 +278,14 @@ export function TemplateManager({
                 </div>
                 <div>
                   <label
+                    htmlFor="pv-template-triggers"
                     className="mb-1 block text-[11px] font-semibold uppercase tracking-wider"
                     style={{ color: 'var(--pv-text-muted)' }}
                   >
                     Comandos de Voz (separados por vírgula)
                   </label>
                   <input
+                    id="pv-template-triggers"
                     type="text"
                     value={draft.voiceTriggers.join(', ')}
                     onChange={(e) =>
@@ -346,8 +386,8 @@ export function TemplateManager({
                           onClick={() => moveBlock(idx, idx - 1)}
                           disabled={idx === 0}
                           title="Mover para cima"
-                          className="rounded p-1 transition hover:bg-[#2B7BBB]/15 disabled:opacity-30 cursor-pointer"
-                          style={{ color: 'var(--pv-text-muted)' }}
+                          aria-label="Mover bloco para cima"
+                          className="rounded p-1 text-[var(--pv-text-muted)] transition hover:bg-[#2B7BBB]/15 hover:text-[#2B7BBB] disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowUp className="h-3.5 w-3.5" />
                         </button>
@@ -356,8 +396,8 @@ export function TemplateManager({
                           onClick={() => moveBlock(idx, idx + 1)}
                           disabled={idx === draft.blocks.length - 1}
                           title="Mover para baixo"
-                          className="rounded p-1 transition hover:bg-[#2B7BBB]/15 disabled:opacity-30 cursor-pointer"
-                          style={{ color: 'var(--pv-text-muted)' }}
+                          aria-label="Mover bloco para baixo"
+                          className="rounded p-1 text-[var(--pv-text-muted)] transition hover:bg-[#2B7BBB]/15 hover:text-[#2B7BBB] disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowDown className="h-3.5 w-3.5" />
                         </button>
@@ -365,8 +405,8 @@ export function TemplateManager({
                           type="button"
                           onClick={() => removeBlock(idx)}
                           title="Remover bloco"
-                          className="rounded p-1 transition hover:bg-red-500/20 hover:text-red-400 cursor-pointer"
-                          style={{ color: 'var(--pv-text-muted)' }}
+                          aria-label="Remover bloco"
+                          className="rounded p-1 text-[var(--pv-text-muted)] transition hover:bg-red-500/20 hover:text-red-400 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

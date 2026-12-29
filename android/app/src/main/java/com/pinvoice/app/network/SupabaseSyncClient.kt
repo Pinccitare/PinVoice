@@ -4,6 +4,7 @@ import android.content.Context
 import com.pinvoice.app.data.EvolutionEntity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -79,9 +80,9 @@ class SupabaseSyncClient(private val context: Context) {
             val list = arr.mapNotNull { el ->
                 runCatching {
                     val obj = el.jsonObject
-                    val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    val createdIso = obj["created_at"]?.jsonPrimitive?.content
-                    val purgedIso = obj["audio_purged_at"]?.jsonPrimitive?.content
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val createdIso = obj["created_at"]?.jsonPrimitive?.contentOrNull
+                    val purgedIso = obj["audio_purged_at"]?.jsonPrimitive?.contentOrNull
                     val createdMs = createdIso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
                         ?: System.currentTimeMillis()
                     val purgedMs = purgedIso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
@@ -89,13 +90,13 @@ class SupabaseSyncClient(private val context: Context) {
 
                     EvolutionEntity(
                         id = id,
-                        templateId = obj["template_id"]?.jsonPrimitive?.content ?: "clinica",
-                        templateName = obj["template_name"]?.jsonPrimitive?.content ?: "Clínica",
-                        selectionMode = obj["selection_mode"]?.jsonPrimitive?.content ?: "auto",
-                        patientLabel = obj["patient_label"]?.jsonPrimitive?.content ?: "",
-                        renderedText = obj["rendered_text"]?.jsonPrimitive?.content ?: "",
+                        templateId = obj["template_id"]?.jsonPrimitive?.contentOrNull ?: "clinica",
+                        templateName = obj["template_name"]?.jsonPrimitive?.contentOrNull ?: "Clínica",
+                        selectionMode = obj["selection_mode"]?.jsonPrimitive?.contentOrNull ?: "auto",
+                        patientLabel = obj["patient_label"]?.jsonPrimitive?.contentOrNull ?: "",
+                        renderedText = obj["rendered_text"]?.jsonPrimitive?.contentOrNull ?: "",
                         copilotJson = "{}",
-                        sourceDevice = obj["source_device"]?.jsonPrimitive?.content ?: "web",
+                        sourceDevice = obj["source_device"]?.jsonPrimitive?.contentOrNull ?: "web",
                         audioPurgedAtEpochMs = purgedMs,
                         createdAtEpochMs = createdMs,
                     )
@@ -119,7 +120,7 @@ class SupabaseSyncClient(private val context: Context) {
         renderedText: String,
         sourceDevice: String,
         createdAtEpochMs: Long? = null,
-        ttlHours: Long = 24L * 3650L,
+        ttlHours: Long = 24L,
     ): Boolean {
         val (baseUrl, anonKey, userId) = resolveConfig()
         if (baseUrl.isBlank() || anonKey.isBlank()) {
