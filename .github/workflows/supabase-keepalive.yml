@@ -28,7 +28,7 @@ jobs:
             --max-time 20 \
             -H "apikey: ${SUPABASE_ANON_KEY}" \
             -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
-            "${BASE_URL}/rest/v1/")
+            "${BASE_URL}/rest/v1/evolutions?select=id&limit=1")
 
           echo "Supabase keepalive HTTP status: ${STATUS}"
           if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 400 ]; then
