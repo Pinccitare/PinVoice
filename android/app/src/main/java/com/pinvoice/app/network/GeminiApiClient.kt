@@ -322,11 +322,11 @@ class GeminiApiClient {
         "exames_complementares" -> "Resultados objetivos e datas relevantes de exames laboratoriais, imagem, ECG ou culturas citados."
         "exame_fisico", "objetivo" -> when {
             templateId == "ps" || hint.contains("EXAME FÍSICO PS", ignoreCase = true) ->
-                "EF PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão nos não citados): $psEfDefault"
+                "EF PS (6 linhas com hífen em CAIXA ALTA; altere PONTUALMENTE o que foi achado ou contradizer QP/HDA, mantendo o padrão nos demais): $psEfDefault"
             hint.contains("RESTRITO", ignoreCase = true) ->
                 "EF RESTRITO: somente o descrito no áudio (FO/drenos se citados)."
             else ->
-                "EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; fisiológico nos não citados)."
+                "EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; altere só o achado/contradito pela QP/HDA, fisiológico nos demais)."
         }
         "hipoteses", "avaliacao" -> if (templateId == "ps") {
             "Hipóteses diagnósticas diretas e objetivas."
@@ -387,6 +387,9 @@ class GeminiApiClient {
         else -> "ESTILO: CIRÚRGICA direto+EF SOMENTE descrito; PS direto (QP/HDA/HPP/HÁBITOS-MUC/EX. FÍSICO PS/HD/CD); CLÍNICA/UTI/APS EF COMPLETO."
     }
 
+    private val efCoherenceRule =
+        "COERÊNCIA DO EF (CRÍTICO): nunca deixe no EF termo normal que contradiga QP/HDA/evolução. Altere PONTUALMENTE só o item discordante (sem mexer nos demais e sem inventar achados não ditados): dor abdominal -> troque/omita \"INOCENTE\"/\"indolor\" (mantenha PLANO/FLÁCIDO/RHA+ se não contraditos); dispneia/falta de ar -> troque \"EUPNEICO\" por \"DISPNEICO\" (ou citado) e ajuste AR só se houver achado/esforço citado; febre -> \"AFEBRIL\"->\"FEBRIL\"; edema/icterícia/cianose/palidez/desidratação/alteração neuro -> troque só o termo afetado; cefaleia ou queixa ativa -> proibido \"sem queixas\"."
+
     private fun buildSystemInstruction(
         templates: List<ClinicalTemplate>,
         lockedTemplateId: String?,
@@ -398,8 +401,8 @@ class GeminiApiClient {
         }
         val efLine = when (lockedTemplateId) {
             "cirurgica" -> ""
-            "ps" -> "\n            EF COMPLETO PS (só se houver conteúdo clínico real; mantenha este formato em 6 linhas com hífen): $psEfDefault"
-            else -> "\n            EF COMPLETO fisiológico padrão (não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres."
+            "ps" -> "\n            EF COMPLETO PS (só se houver conteúdo clínico real; mantenha este formato em 6 linhas com hífen): $psEfDefault\n            $efCoherenceRule"
+            else -> "\n            EF COMPLETO fisiológico padrão (não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres. $efCoherenceRule"
         }
         return """
             Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown, sem saudações, sem placeholders).

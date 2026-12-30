@@ -6,9 +6,9 @@ package com.pinvoice.shared
  */
 object DefaultTemplates {
     private const val EXAME_COMPLETO =
-        "EXAME FÍSICO COMPLETO nas 6 linhas (Geral, Neuro, ACV, AR, ABD, EXT). Inclua os achados citados e preencha de modo fisiológico sem alterações os conjuntos não citados."
+        "EXAME FÍSICO COMPLETO nas 6 linhas (Geral, Neuro, ACV, AR, ABD, EXT). Inclua os achados citados e, nos itens NÃO contraditos por QP/HDA/evolução, mantenha o padrão fisiológico. Se alguma queixa contradizer um termo padrão (ex.: dor abdominal, falta de ar, febre, cefaleia), altere/remova PONTUALMENTE só esse termo, preservando os demais."
     private const val EXAME_PS =
-        "EXAME FÍSICO PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão nos não citados): - GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO; - NEURO: GLASGOW 15; - ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS; - AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO; - ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL; - EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;"
+        "EXAME FÍSICO PS (6 linhas com hífen em CAIXA ALTA; altere PONTUALMENTE apenas os itens achados ou que discordem de QP/HDA — ex.: dor abdominal -> remover/trocar INOCENTE; falta de ar -> trocar EUPNEICO por DISPNEICO; febre -> FEBRIL; queixa ativa -> nunca 'sem queixas' — mantendo todos os demais termos padrão): - GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO; - NEURO: GLASGOW 15; - ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS; - AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO; - ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL; - EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;"
     private const val EXAME_RESTRITO =
         "EXAME FÍSICO RESTRITO: incluir EXCLUSIVAMENTE o que foi descrito no áudio (incluindo FO/drenos se citados). NÃO preencher sistemas fisiológicos não mencionados."
     private const val ANTECEDENTES_HINT =

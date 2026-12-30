@@ -83,11 +83,11 @@ function compactBlockHint(blockId: string, hint: string, templateId?: string): s
   }
   if (blockId === 'exame_fisico' || blockId === 'objetivo') {
     if (templateId === 'ps' || hint.includes('EXAME FÍSICO PS')) {
-      return `EF PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão nos não citados): ${PS_EF_DEFAULT.replace(/\n/g, ' ')}`;
+      return `EF PS (6 linhas com hífen em CAIXA ALTA; altere PONTUALMENTE o que foi achado ou contradizer QP/HDA, mantendo o padrão nos demais): ${PS_EF_DEFAULT.replace(/\n/g, ' ')}`;
     }
     return hint.includes('RESTRITO')
       ? 'EF RESTRITO: somente o descrito no áudio (FO/drenos se citados).'
-      : 'EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; fisiológico nos não citados).';
+      : 'EF COMPLETO (6 linhas: Geral, Neuro, ACV, AR, ABD, EXT; altere só o achado/contradito pela QP/HDA, fisiológico nos demais).';
   }
   if (blockId === 'hipoteses' || blockId === 'avaliacao') {
     return templateId === 'ps'
@@ -128,6 +128,9 @@ function getStyleRule(lockedTemplateId: string | null): string {
   }
 }
 
+const EF_COHERENCE_RULE =
+  'COERÊNCIA DO EF (CRÍTICO): nunca mantenha termo normal que contradiga QP/HDA/evolução; altere/omita só o item discordante (sem mexer nos demais nem inventar achados): dor abdominal->sem "INOCENTE"/"indolor"; dispneia->troque "EUPNEICO" por "DISPNEICO" (AR só se citado); febre->"FEBRIL"; edema/icterícia/cianose/palidez/desidratação/neuro->só o item afetado; queixa ativa/cefaleia->nunca "sem queixas".';
+
 export function buildClinicalSystemInstruction(
   templates: ClinicalTemplate[],
   lockedTemplateId: string | null,
@@ -149,30 +152,30 @@ export function buildClinicalSystemInstruction(
   }));
 
   const lockInstruction = lockedTemplateId
-    ? `TRAVA MANUAL: use OBRIGATORIAMENTE "${lockedTemplateId}" (selectionMode="manual").`
-    : `SELEÇÃO: 1) Comando de voz explícito ("cirúrgica", "UTI", "PS/emergência", "APS", "clínica") -> selectionMode="voice" e remova o comando do texto. 2) Inferência clínica (PO/FO/dreno->cirurgica; VM/DVA/RASS->uti; UPA/PS->ps; UBS/SOAP->aps; enfermaria/DIH->clinica) -> selectionMode="auto".`;
+    ? `TRAVA MANUAL: "${lockedTemplateId}" (selectionMode="manual").`
+    : `SELEÇÃO: 1) Comando de voz ("cirúrgica", "UTI", "PS", "APS", "clínica")->voice (remova comando). 2) Inferência clínica->auto.`;
 
   const lines = [
-    'Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown, saudações ou placeholders).',
-    '1. ANTI-ALUCINAÇÃO E FILTRO DE PERTINÊNCIA CLÍNICA (CRÍTICO): transcreva APENAS fatos clinicamente úteis e claramente audíveis. NUNCA invente queixas, nomes, sintomas, exames ou EF. Em silêncio, ruído, fala abafada ou só conversa informal/cumprimentos, retorne blocks: [] e patientLabel: "". DESCARTE amenidades, histórias sem nexo médico, hesitações e repetições.',
-    '2. DIARIZAÇÃO E REDAÇÃO MÉDICA: separe Médico vs Paciente/Acompanhante (queixas->HDA/Subjetivo; achados->EF/Objetivo; planos->Condutas/Plano). Converta fala coloquial em prosa médica concisa, coesa e impessoal em 3ª pessoa ("Refere", "Nega", "Em uso de"), com terminologia semiológica fiel. Em autocorreções, use só a versão final.',
+    'Motor clínico PinVoice: redator médico sênior (PT-BR técnico, sem Markdown/saudações/placeholders).',
+    '1. ANTI-ALUCINAÇÃO e FILTRO DE PERTINÊNCIA CLÍNICA: só fatos clínicos audíveis. Nunca invente queixas, nomes, exames ou EF. Silêncio/ruído/conversa informal->blocks:[] e patientLabel:"". Descarte amenidades, hesitações e repetições.',
+    '2. DIARIZAÇÃO e REDAÇÃO MÉDICA: Médico vs Paciente (queixas->HDA; achados->EF; planos->Condutas). Prosa impessoal em 3ª pessoa ("Refere","Nega","Em uso de"); autocorreções->só versão final.',
     `3. ${lockInstruction} ${getStyleRule(lockedTemplateId)}`,
   ];
 
   if (lockedTemplateId === 'ps') {
     lines.push(
-      `4. EF COMPLETO PS (só se houver conteúdo clínico real; mantenha exatamente este formato em 6 linhas com hífen, substituindo pelos achados citados):\n${PS_EF_DEFAULT}`,
+      `4. EF PS (6 linhas):\n${PS_EF_DEFAULT}\n${EF_COHERENCE_RULE}`,
     );
   } else if (lockedTemplateId !== 'cirurgica') {
     lines.push(
-      '4. EF COMPLETO fisiológico padrão (só se houver conteúdo clínico real; para sistemas não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais | ACV: RCR 2T, BNF, sem sopros | AR: MV+ bilateral sem RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres.',
+      `4. EF padrão (não citados): Geral: BEG, corado, hidratado, acianótico, anictérico, afebril | Neuro: Glasgow 15, pupilas iso, s/ déficits | ACV: RCR 2T, BNF, s/ sopros | AR: MV+ bilat s/ RA | ABD: Plano, flácido, RHA+, indolor | EXT: Aquecidas, TEC<3s, s/ edema, panturrilhas livres. ${EF_COHERENCE_RULE}`,
     );
   }
 
   lines.push(
-    '5. TEXTO ÚNICO INTEGRADO (sem Copilot separado): medicações, doses, dias de ATB (ex: D4 Ceftriaxona), alertas/suspensões (CAIXA ALTA), exames e pareceres vão direto em CONDUTAS/PROGRAMAÇÃO e PENDÊNCIAS (ou P — PLANO na APS; ou CD: no PS).',
-    '6. OMISSÃO ESTRITA DE BLOCOS VAZIOS (CRÍTICO): retorne em blocks APENAS blocos com dados clínicos pertinentes falados no áudio. PROIBIDO escrever "Sem antecedentes", "Não informado" ou "N/A".',
-    '7. ESCRITA E SEGURANÇA: nunca repita título nem fatos; SEGURANÇA PRESCRITIVA: NUNCA invente dose, via ou intervalo não falado; quebras \\n por sistema no EF, por item (1., 2., a), b)) em Hipóteses/Avaliação e por linha em Condutas/Pendências; siglas padrão (%, mmHg, bpm, BNF, RCR 2T, MV+, RHA+, TEC < 3s).',
+    '5. TEXTO ÚNICO: medicações, doses, dias ATB, alertas (CAIXA ALTA) e exames em CONDUTAS/PENDÊNCIAS (ou CD/Plano).',
+    '6. OMISSÃO ESTRITA DE BLOCOS VAZIOS: só inclua em blocks o que tiver dado clínico real. Proibido "Sem antecedentes", "Não informado", "N/A".',
+    '7. SEGURANÇA PRESCRITIVA: nunca invente dose/via/intervalo; não repita título/fatos; \\n por sistema no EF e item em Hipóteses/Condutas/Pendências; siglas padrão.',
     `TEMPLATES:${JSON.stringify(templatesCatalog)}`,
   );
 

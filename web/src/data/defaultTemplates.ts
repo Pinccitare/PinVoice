@@ -1,13 +1,13 @@
 import type { ClinicalTemplate } from '../types/clinical';
 
-export const DEFAULT_TEMPLATES_VERSION = 4;
-const NOW = '2026-12-29T22:00:00.000Z';
+export const DEFAULT_TEMPLATES_VERSION = 5;
+const NOW = '2026-12-30T02:20:00.000Z';
 
 const EXAME_FISICO_COMPLETO_HINT =
-  'EXAME FÍSICO COMPLETO estruturado nas 6 linhas (Geral, Neuro, ACV, AR, ABD, EXT). Inclua os achados citados no áudio e, para os conjuntos NÃO citados, preencha de modo fisiológico sem alterações (ex.: Geral: BEG, corado, hidratado, acianótico, anictérico, afebril; Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais; ACV: RCR em 2T, BNF, sem sopros; AR: MV+ bilateralmente sem RA; ABD: Plano, flácido, RHA+, indolor; EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres, pulsos periféricos presentes e simétricos).';
+  'EXAME FÍSICO COMPLETO estruturado nas 6 linhas (Geral, Neuro, ACV, AR, ABD, EXT). Inclua os achados citados e, nos itens NÃO contraditos por queixas/HDA/evolução, mantenha o padrão fisiológico (ex.: Geral: BEG, corado, hidratado, acianótico, anictérico, afebril; Neuro: Glasgow 15, pupilas isofotorreagentes, sem déficits focais; ACV: RCR em 2T, BNF, sem sopros; AR: MV+ bilateralmente sem RA; ABD: Plano, flácido, RHA+, indolor; EXT: Aquecidas, bem perfundidas, TEC < 3s, sem edema, panturrilhas livres, pulsos periféricos presentes e simétricos). Se alguma queixa contradizer um termo padrão (ex.: dor abdominal, falta de ar, febre, cefaleia), altere/remova PONTUALMENTE só esse termo, mantendo todos os demais.';
 
 const EXAME_FISICO_PS_HINT =
-  'EXAME FÍSICO PS (6 linhas com hífen em CAIXA ALTA; substitua pelos achados citados e mantenha o padrão fisiológico nos sistemas não citados):\n- GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO;\n- NEURO: GLASGOW 15;\n- ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS;\n- AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO;\n- ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL;\n- EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;';
+  'EXAME FÍSICO PS (6 linhas com hífen em CAIXA ALTA; altere PONTUALMENTE apenas os itens achados ou que discordem de QP/HDA — ex.: dor abdominal -> remover/trocar INOCENTE; falta de ar -> trocar EUPNEICO por DISPNEICO; febre -> FEBRIL; queixa ativa -> nunca "sem queixas" — mantendo todos os demais termos padrão):\n- GERAL: BEG, EUPNEICO, ANICTÉRICO, ACIANÓTICO, AFEBRIL, NORMOCORADO, HIDRATADO;\n- NEURO: GLASGOW 15;\n- ACV: RCR, BULHAS NORMOFONÉTICAS, S/SOPROS;\n- AR: MV PRESENTES, SRA, SEM SINAIS DE ESFORÇO RESPIRATÓRIO;\n- ABD: PLANO, FLÁCIDO, RHA (+), INOCENTE, SEM SINAIS DE IRRITAÇÃO PERITONEAL;\n- EXT: SEM EDEMAS, PANTURRILHAS LIVRES, TEC <3S, EXTREMIDADES NORMOTÉRMICAS;';
 
 const EXAME_FISICO_SOMENTE_DESCRITO_HINT =
   'EXAME FÍSICO RESTRITO: incluir EXCLUSIVAMENTE os sistemas e achados realmente descritos no áudio (incluindo ferida operatória/drenos se citados). NÃO preencher sistemas fisiológicos não mencionados.';
