@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.pinvoice.app.R
 import com.pinvoice.app.data.AudioPurger
 import com.pinvoice.app.data.EvolutionEntity
 import com.pinvoice.app.data.PendingAudioEntity
@@ -164,7 +167,7 @@ class MainActivity : ComponentActivity() {
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                AnimatedAuroraBackground(palette = palette)
+                AnimatedAuroraBackground(palette = palette, paused = isProcessing)
 
                 if (editingEvolution != null) {
                     EvolutionEditorScreen(
@@ -1007,12 +1010,17 @@ private fun PinVoicePhoneScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(WaveColors.PrimaryButtonGradient),
+                            .background(Color(0xFF090E1A))
+                            .border(1.dp, WaveColors.Cyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("PV", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                        Image(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = "PinVoice",
+                            modifier = Modifier.size(36.dp),
+                        )
                     }
                     Spacer(Modifier.width(10.dp))
                     Column {
