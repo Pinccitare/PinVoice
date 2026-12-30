@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Ping Supabase REST endpoint
+      - name: Ping Supabase REST endpoint (with Auth health fallback after RLS)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -30,9 +30,25 @@ jobs:
             -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
             "${BASE_URL}/rest/v1/evolutions?select=id&limit=1")
 
-          echo "Supabase keepalive HTTP status: ${STATUS}"
+          echo "Supabase keepalive REST status: ${STATUS}"
           if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 400 ]; then
             exit 0
           fi
+
+          # Após aplicar 003_restore_auth_rls.sql, anon perde SELECT em evolutions (401/403).
+          # Faz fallback para /auth/v1/health para confirmar que o projeto continua ativo.
+          if [ "$STATUS" -eq 401 ] || [ "$STATUS" -eq 403 ]; then
+            HEALTH_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+              --max-time 20 \
+              -H "apikey: ${SUPABASE_ANON_KEY}" \
+              "${BASE_URL}/auth/v1/health")
+            echo "Supabase keepalive Auth health status: ${HEALTH_STATUS}"
+            if [ "$HEALTH_STATUS" -ge 200 ] && [ "$HEALTH_STATUS" -lt 400 ]; then
+              exit 0
+            fi
+            echo "::error::Unexpected Auth health status: ${HEALTH_STATUS}"
+            exit 1
+          fi
+
           echo "::error::Unexpected HTTP status from Supabase keepalive: ${STATUS}"
           exit 1

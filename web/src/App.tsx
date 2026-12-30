@@ -21,6 +21,9 @@ const TemplateManager = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
 );
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal })),
+);
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -54,6 +57,8 @@ export function App() {
 
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'forgot' | 'recovery'>('login');
   const [copyPulseTimestamp, setCopyPulseTimestamp] = useState(0);
   const latestEditorTextRef = useRef<LatestEditorTextSnapshot | null>(null);
 
@@ -62,12 +67,20 @@ export function App() {
     document.documentElement.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
 
+  // Abre automaticamente o modal de redefinição quando o usuário clica no link do e-mail
+  useEffect(() => {
+    if (pv.needsPasswordReset) {
+      setAuthModalMode('recovery');
+      setAuthModalOpen(true);
+    }
+  }, [pv.needsPasswordReset]);
+
   // Atalhos de teclado no PC:
   // Ctrl+M -> Iniciar / Concluir gravação (ignora foco em campos editáveis)
   // Ctrl+Shift+C -> Copiar evolução ativa para o hb-hospub (respeita seleção ativa)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (templatesOpen || settingsOpen) return;
+      if (templatesOpen || settingsOpen || authModalOpen) return;
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
@@ -119,6 +132,7 @@ export function App() {
   }, [
     templatesOpen,
     settingsOpen,
+    authModalOpen,
     pv,
     settings.hospubAsciiMode,
   ]);
@@ -139,11 +153,16 @@ export function App() {
           isOnline={pv.isOnline}
           hasApiKey={Boolean(settings.geminiApiKey.trim())}
           isCloudConnected={pv.isCloudConnected}
+          authUserEmail={pv.authUserEmail}
           theme={settings.theme}
           onToggleTheme={() =>
             updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
           }
           onSyncNow={pv.syncNowFromCloud}
+          onOpenAuth={() => {
+            setAuthModalMode('login');
+            setAuthModalOpen(true);
+          }}
           onOpenTemplates={() => setTemplatesOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -231,8 +250,31 @@ export function App() {
           <SettingsModal
             open={settingsOpen}
             settings={settings}
+            authUserEmail={pv.authUserEmail}
             onUpdate={updateSettings}
+            onOpenAuth={() => {
+              setAuthModalMode('login');
+              setAuthModalOpen(true);
+            }}
+            onSignOut={() => void pv.signOutFromCloud()}
             onClose={() => setSettingsOpen(false)}
+          />
+        )}
+
+        {authModalOpen && (
+          <AuthModal
+            open={authModalOpen}
+            initialMode={authModalMode}
+            busy={pv.authBusy}
+            error={pv.authError}
+            onClearError={pv.clearAuthError}
+            onSignIn={pv.signInCloud}
+            onRequestReset={pv.requestPasswordReset}
+            onCompleteReset={pv.completePasswordReset}
+            onClose={() => {
+              setAuthModalOpen(false);
+              pv.dismissPasswordReset();
+            }}
           />
         )}
       </Suspense>

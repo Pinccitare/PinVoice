@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.type.watch" />
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -14,10 +12,10 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
-        <!-- Standalone: o relógio envia direto para Gemini + Supabase sem precisar de app no celular -->
+        <!-- Relay via celular (Option 2): zero login e zero chaves no relógio -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
-            android:value="true" />
+            android:value="false" />
 
         <activity
             android:name=".MainActivity"
@@ -38,6 +36,23 @@
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
                 <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+        </service>
+
+        <!-- Recebe confirmação do celular para apagar a cópia efêmera do áudio no relógio -->
+        <service
+            android:name=".WatchPurgeReceiverService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_EVENT" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/pinvoice/ack_received"
+                    android:scheme="wear" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/pinvoice/purge_audio"
+                    android:scheme="wear" />
             </intent-filter>
         </service>
     </application>

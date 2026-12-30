@@ -1,18 +1,24 @@
 import { useEffect } from 'react';
-import { Cloud, KeyRound, Keyboard, Shield, X } from 'lucide-react';
+import { Cloud, KeyRound, Keyboard, LogIn, LogOut, Shield, X } from 'lucide-react';
 import type { PinVoiceSettings } from '../types/clinical';
 
 interface SettingsModalProps {
   open: boolean;
   settings: PinVoiceSettings;
+  authUserEmail: string | null;
   onUpdate: (patch: Partial<PinVoiceSettings>) => void;
+  onOpenAuth: () => void;
+  onSignOut: () => void;
   onClose: () => void;
 }
 
 export function SettingsModal({
   open,
   settings,
+  authUserEmail,
   onUpdate,
+  onOpenAuth,
+  onSignOut,
   onClose,
 }: SettingsModalProps) {
   useEffect(() => {
@@ -184,7 +190,7 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* Supabase Modo Pessoal Direto */}
+          {/* Supabase Conta & Sincronização */}
           <section
             className="space-y-2.5 rounded-xl border p-4"
             style={{
@@ -194,11 +200,46 @@ export function SettingsModal({
           >
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2B7BBB]">
               <Cloud className="h-4 w-4" />
-              <span>Nuvem Supabase (Modo Pessoal Direto — Sem Login)</span>
+              <span>Nuvem Supabase (Conta &amp; Sincronização)</span>
             </div>
             <p className="text-[11px]" style={{ color: 'var(--pv-text-muted)' }}>
-              Sincroniza evoluções entre Relógio, Celular e PC automaticamente em background.
+              Sincroniza evoluções entre Relógio, Celular e PC com segurança (Auth + RLS).
             </p>
+            <div
+              className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2"
+              style={{ borderColor: 'var(--pv-border)' }}
+            >
+              <div className="min-w-0">
+                <p
+                  className="truncate text-xs font-semibold"
+                  style={{ color: authUserEmail ? '#10B981' : 'var(--pv-text)' }}
+                >
+                  {authUserEmail ? authUserEmail : 'Não conectado (modo local/transição)'}
+                </p>
+              </div>
+              {authUserEmail ? (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="flex shrink-0 items-center gap-1 rounded-lg border border-[#EF4444]/40 px-2.5 py-1 text-[11px] font-semibold text-[#EF4444] transition hover:bg-[#EF4444]/10 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sair
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAuth();
+                  }}
+                  className="flex shrink-0 items-center gap-1 rounded-lg bg-[#2B7BBB] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Entrar
+                </button>
+              )}
+            </div>
             <div>
               <label
                 htmlFor="pv-supabase-url"

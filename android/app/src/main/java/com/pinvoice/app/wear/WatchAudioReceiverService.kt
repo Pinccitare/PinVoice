@@ -22,8 +22,9 @@ import java.util.UUID
 /**
  * Hub Central em 2º plano:
  * Acorda instantaneamente ao receber stream Bluetooth (ChannelClient) do Wear OS,
- * grava temporariamente em cacheDir e processa IMEDIATAMENTE (Gemini -> file.delete -> Supabase)
- * sem esperar fila do WorkManager. Só usa WorkManager se estiver sem internet ou falhar.
+ * grava em cacheDir, envia ACK imediato para o relógio liberar a cópia local e
+ * processa IMEDIATAMENTE (Gemini -> file.delete -> Supabase com JWT autenticado).
+ * Só cai para WorkManager se estiver sem rede, sem API Key ou falhar.
  */
 class WatchAudioReceiverService : WearableListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -31,10 +32,10 @@ class WatchAudioReceiverService : WearableListenerService() {
     override fun onChannelOpened(channel: ChannelClient.Channel) {
         if (!channel.path.startsWith(WearProtocol.AUDIO_CHANNEL_PATH)) return
 
-        val watchFileName = channel.path.substringAfterLast('/')
+        val rawName = channel.path.substringAfterLast('/')
             .ifBlank { "${WearProtocol.AUDIO_FILE_PREFIX}${System.currentTimeMillis()}${WearProtocol.AUDIO_FILE_EXT}" }
-
-        val targetFile = File(cacheDir, "${WearProtocol.AUDIO_FILE_PREFIX}watch_${System.currentTimeMillis()}_$watchFileName")
+        val watchFileName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val targetFile = File(cacheDir, "${WearProtocol.AUDIO_FILE_PREFIX}watch_$watchFileName")
 
         serviceScope.launch {
             val receivedOk = runCatching {
@@ -55,20 +56,35 @@ class WatchAudioReceiverService : WearableListenerService() {
                 return@launch
             }
 
+            // Envia confirmação imediata assim que o celular gravou o .m4a com segurança
+            sendWatchMessage(channel.nodeId, WearProtocol.ACK_RECEIVED_MESSAGE_PATH, rawName)
+
             val prefs = applicationContext.getSharedPreferences("pinvoice_prefs", Context.MODE_PRIVATE)
             val apiKey = prefs.getString("gemini_api_key", "")?.trim().orEmpty()
+            val preferredModel = prefs.getString("gemini_model", "gemini-3.5-flash-lite")
+                ?: "gemini-3.5-flash-lite"
             val db = PinVoiceDatabase.getInstance(applicationContext)
+
+            // UUID determinístico por nome do arquivo do relógio para evitar pacientes fantasmas em retries
+            val evolutionId = UUID.nameUUIDFromBytes(rawName.toByteArray(Charsets.UTF_8)).toString()
 
             if (apiKey.isNotEmpty()) {
                 val processedDirectly = runCatching {
                     val processed = GeminiApiClient().processAudio(
                         apiKey = apiKey,
                         audioFile = targetFile,
+                        model = preferredModel,
                         lockedTemplateId = null,
                     )
 
+                    // Descarta áudios sem substância clínica (evita evoluções vazias/fantasmas)
+                    if (processed.renderedText.isBlank()) {
+                        targetFile.delete()
+                        sendWatchMessage(channel.nodeId, WearProtocol.PURGE_AUDIO_MESSAGE_PATH, rawName)
+                        return@runCatching true
+                    }
+
                     val nowMs = System.currentTimeMillis()
-                    val evolutionId = UUID.randomUUID().toString()
                     db.dao().insertEvolution(
                         EvolutionEntity(
                             id = evolutionId,
@@ -86,19 +102,9 @@ class WatchAudioReceiverService : WearableListenerService() {
 
                     // Destruição imediata do áudio no celular após HTTP 200
                     targetFile.delete()
+                    sendWatchMessage(channel.nodeId, WearProtocol.PURGE_AUDIO_MESSAGE_PATH, rawName)
 
-                    // Confirmação redundante de purge no relógio
-                    runCatching {
-                        Wearable.getMessageClient(applicationContext)
-                            .sendMessage(
-                                channel.nodeId,
-                                WearProtocol.PURGE_AUDIO_MESSAGE_PATH,
-                                watchFileName.toByteArray(Charsets.UTF_8),
-                            )
-                            .await()
-                    }
-
-                    // Envio imediato para o Supabase -> aparece na Web em tempo real!
+                    // Envio imediato para o Supabase (usa JWT autenticado se logado) -> Web em tempo real!
                     SupabaseSyncClient(applicationContext).upsertEvolutionText(
                         id = evolutionId,
                         templateId = processed.template.id,
@@ -108,6 +114,8 @@ class WatchAudioReceiverService : WearableListenerService() {
                         blocksContent = processed.blocksContent,
                         renderedText = processed.renderedText,
                         sourceDevice = "wear",
+                        createdAtEpochMs = nowMs,
+                        ttlHours = 24L,
                     )
                     true
                 }.getOrDefault(false)
@@ -116,12 +124,12 @@ class WatchAudioReceiverService : WearableListenerService() {
             }
 
             // Fallback offline: guarda na fila Room + WorkManager para envio automático ao reconectar
-            val jobId = UUID.randomUUID().toString()
+            val jobId = evolutionId
             db.dao().insertPendingAudio(
                 PendingAudioEntity(
                     id = jobId,
                     filePath = targetFile.absolutePath,
-                    watchFileName = watchFileName,
+                    watchFileName = rawName,
                     watchNodeId = channel.nodeId,
                     sourceDevice = "wear",
                     lockedTemplateId = null,
@@ -129,6 +137,14 @@ class WatchAudioReceiverService : WearableListenerService() {
                 ),
             )
             GeminiUploadWorker.enqueue(applicationContext, jobId)
+        }
+    }
+
+    private suspend fun sendWatchMessage(nodeId: String, path: String, fileName: String) {
+        runCatching {
+            Wearable.getMessageClient(applicationContext)
+                .sendMessage(nodeId, path, fileName.toByteArray(Charsets.UTF_8))
+                .await()
         }
     }
 }

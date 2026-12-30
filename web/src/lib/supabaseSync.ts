@@ -1,6 +1,7 @@
 import {
   createClient,
   type RealtimeChannel,
+  type Session,
   type SupabaseClient,
 } from '@supabase/supabase-js';
 import type { ClinicalTemplate, Evolution } from '../types/clinical';
@@ -23,9 +24,75 @@ export function getSupabaseClient(
     return cachedClient;
   }
 
-  cachedClient = createClient(cleanUrl, cleanKey);
+  cachedClient = createClient(cleanUrl, cleanKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
   cachedKey = signature;
   return cachedClient;
+}
+
+export async function getCurrentSession(
+  client: SupabaseClient,
+): Promise<Session | null> {
+  const { data } = await client.auth.getSession();
+  return data.session ?? null;
+}
+
+export async function resolveSyncUserId(client: SupabaseClient): Promise<string> {
+  const session = await getCurrentSession(client);
+  return session?.user?.id ?? PERSONAL_USER_ID;
+}
+
+export async function signInWithPasswordCloud(
+  client: SupabaseClient,
+  email: string,
+  password: string,
+): Promise<Session> {
+  const { data, error } = await client.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+  if (error || !data.session) {
+    throw new Error(error?.message || 'Não foi possível iniciar a sessão.');
+  }
+  return data.session;
+}
+
+export async function signOutCloud(client: SupabaseClient): Promise<void> {
+  const { error } = await client.auth.signOut();
+  if (error) throw new Error(error.message);
+}
+
+export async function sendPasswordRecoveryCloud(
+  client: SupabaseClient,
+  email: string,
+  redirectTo?: string,
+): Promise<void> {
+  const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo:
+      redirectTo ??
+      (typeof window !== 'undefined' ? window.location.origin : undefined),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function updatePasswordCloud(
+  client: SupabaseClient,
+  newPassword: string,
+): Promise<void> {
+  const { error } = await client.auth.updateUser({ password: newPassword });
+  if (error) throw new Error(error.message);
+}
+
+export function isAuthRequiredError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /jwt|row-level security|permission denied|401|403|unauthorized|not authenticated/i.test(
+    msg,
+  );
 }
 
 interface EvolutionRow {
@@ -93,9 +160,10 @@ export async function upsertEvolutionToCloud(
   client: SupabaseClient,
   evolution: Evolution,
 ): Promise<void> {
+  const userId = await resolveSyncUserId(client);
   const { error } = await client.from('evolutions').upsert({
     id: evolution.id,
-    user_id: PERSONAL_USER_ID,
+    user_id: userId,
     template_id: evolution.templateId,
     template_name: evolution.templateName,
     selection_mode: evolution.selectionMode,
@@ -147,9 +215,10 @@ export async function upsertTemplateToCloud(
   client: SupabaseClient,
   template: ClinicalTemplate,
 ): Promise<void> {
+  const userId = await resolveSyncUserId(client);
   const { error } = await client.from('templates').upsert({
     id: template.id,
-    user_id: PERSONAL_USER_ID,
+    user_id: userId,
     name: template.name,
     description: template.description,
     voice_triggers: template.voiceTriggers,
@@ -190,7 +259,7 @@ export function subscribePinVoiceRealtime(
   },
 ): RealtimeChannel {
   return client
-    .channel('pinvoice-personal-sync')
+    .channel('pinvoice-cloud-sync')
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'evolutions' },

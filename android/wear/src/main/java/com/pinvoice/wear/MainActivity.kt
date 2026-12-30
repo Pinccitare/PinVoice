@@ -66,15 +66,16 @@ private val SubtleAmber = Color(0xFFD97706)
 private enum class WearPhase { RECORDING, SENDING, SENT, QUEUED, IDLE }
 
 /**
- * PinVoice Wear OS v2.0 — Modo Ultra-Discreto + Envio Direto p/ Nuvem:
+ * PinVoice Wear OS v2.3 — Modo Ultra-Discreto + Relay Bluetooth p/ Celular:
+ * - Zero login, zero senha e zero chaves de API no relógio.
  * - Fundo OLED preto puro com apenas o relógio discreto no centro e a borda bem fininha
  *   no gradiente Índigo -> Azul -> Ciano -> Esmeralda pulsando suavemente com a voz.
  * - Toque em qualquer ponto da tela ou aperte 2x o botão lateral para finalizar:
- *   envia direto Relógio -> Gemini -> Supabase -> Web (sem app intermediário) e fecha sozinho!
+ *   envia o .m4a por Bluetooth ao app PinVoice no celular (que processa e sincroniza) e fecha sozinho!
  */
 class MainActivity : ComponentActivity() {
     private lateinit var recorder: WearAudioRecorder
-    private val cloudClient = DirectCloudClient()
+    private val relayClient by lazy { WatchPhoneRelayClient(applicationContext) }
 
     private var phase by mutableStateOf(WearPhase.IDLE)
     private var voiceLevel by mutableFloatStateOf(0.12f)
@@ -153,11 +154,11 @@ class MainActivity : ComponentActivity() {
         statusHint = "Enviando..."
         lifecycleScope.launch {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PinVoice::WearUpload")
-            wl.acquire(55_000L)
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PinVoice::WearRelay")
+            wl.acquire(25_000L)
             val result = try {
                 withContext(Dispatchers.IO) {
-                    runCatching { cloudClient.processAndPublish(file) }
+                    runCatching { relayClient.sendAudioToPhone(file) }
                 }
             } finally {
                 if (wl.isHeld) wl.release()
@@ -165,30 +166,31 @@ class MainActivity : ComponentActivity() {
 
             result.onSuccess { outcome ->
                 when (outcome) {
-                    WearPublishOutcome.PUBLISHED -> {
+                    RelayOutcome.SENT_TO_PHONE -> {
                         phase = WearPhase.SENT
                         statusHint = "✓"
-                        delay(900)
+                        delay(800)
                         finish()
                     }
-                    WearPublishOutcome.DISCARDED_NO_CLINICAL_DATA -> {
+                    RelayOutcome.DISCARDED_EMPTY -> {
                         phase = WearPhase.IDLE
-                        statusHint = "Sem dados"
-                        delay(1400)
+                        statusHint = "Vazio"
+                        delay(1200)
+                        finish()
+                    }
+                    RelayOutcome.NO_PHONE_CONNECTED -> {
+                        WearUploadWorker.enqueue(this@MainActivity, file)
+                        phase = WearPhase.QUEUED
+                        statusHint = "Sem celular"
+                        delay(2000)
                         finish()
                     }
                 }
-            }.onFailure { err ->
-                // Mostra motivo curto (ex.: Timeout / Sem rede) e enfileira retry automático
+            }.onFailure {
                 WearUploadWorker.enqueue(this@MainActivity, file)
                 phase = WearPhase.QUEUED
-                val shortErr = when {
-                    err.message?.contains("Unable to resolve", true) == true -> "Sem rede"
-                    err.message?.contains("timeout", true) == true -> "Timeout"
-                    else -> (err.message ?: "Na fila").take(18)
-                }
-                statusHint = shortErr
-                delay(2400)
+                statusHint = "Na fila"
+                delay(2000)
                 finish()
             }
         }

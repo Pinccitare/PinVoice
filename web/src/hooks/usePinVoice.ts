@@ -40,7 +40,12 @@ import {
   fetchCloudEvolutions,
   fetchCloudTemplates,
   getSupabaseClient,
+  isAuthRequiredError,
+  sendPasswordRecoveryCloud,
+  signInWithPasswordCloud,
+  signOutCloud,
   subscribePinVoiceRealtime,
+  updatePasswordCloud,
   upsertEvolutionToCloud,
   upsertTemplateToCloud,
 } from '../lib/supabaseSync';
@@ -67,6 +72,11 @@ export function usePinVoice(settings: PinVoiceSettings) {
   );
   const [isReformatting, setIsReformatting] = useState(false);
   const [isCloudConnected, setIsCloudConnected] = useState(false);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [authUserEmail, setAuthUserEmail] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [needsPasswordReset, setNeedsPasswordReset] = useState(false);
   const [streamingText, setStreamingText] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
@@ -143,7 +153,41 @@ export function usePinVoice(settings: PinVoiceSettings) {
     };
   }, [refreshLocalState]);
 
-  // Supabase Modo Pessoal Direto (sem login/senha/TTL)
+  // Supabase Auth: acompanha sessão JWT (auto-refresh) e link de recuperação de senha
+  useEffect(() => {
+    const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
+    if (!client) {
+      setAuthUserId(null);
+      setAuthUserEmail(null);
+      return;
+    }
+
+    let cancelled = false;
+    void client.auth.getSession().then(({ data }) => {
+      if (cancelled) return;
+      setAuthUserId(data.session?.user?.id ?? null);
+      setAuthUserEmail(data.session?.user?.email ?? null);
+    });
+
+    const { data: sub } = client.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+      setAuthUserId(session?.user?.id ?? null);
+      setAuthUserEmail(session?.user?.email ?? null);
+      if (event === 'PASSWORD_RECOVERY') {
+        setNeedsPasswordReset(true);
+      }
+      if (event === 'SIGNED_OUT') {
+        setIsCloudConnected(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      sub.subscription.unsubscribe();
+    };
+  }, [settings.supabaseUrl, settings.supabaseAnonKey]);
+
+  // Supabase Cloud Sync (usa JWT quando logado; fallback p/ modo pessoal durante transição)
   useEffect(() => {
     const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
     if (!client) {
@@ -246,10 +290,10 @@ export function usePinVoice(settings: PinVoiceSettings) {
         if (cancelled) return;
         setIsCloudConnected(false);
         if (showError) {
-          showToast(
-            'warning',
-            `Supabase: ${err instanceof Error ? err.message : 'rode a migração 002 no SQL Editor'}`,
-          );
+          const msg = isAuthRequiredError(err)
+            ? 'Entre com sua conta Supabase (botão Entrar) para sincronizar.'
+            : `Supabase: ${err instanceof Error ? err.message : 'erro ao sincronizar'}`;
+          showToast('warning', msg);
         }
       } finally {
         isPullingRef.current = false;
@@ -319,7 +363,13 @@ export function usePinVoice(settings: PinVoiceSettings) {
       window.removeEventListener('online', onOnlineSync);
       client.removeChannel(channel);
     };
-  }, [settings.supabaseUrl, settings.supabaseAnonKey, refreshLocalState, showToast]);
+  }, [
+    settings.supabaseUrl,
+    settings.supabaseAnonKey,
+    authUserId,
+    refreshLocalState,
+    showToast,
+  ]);
 
   const syncNowFromCloud = useCallback(async () => {
     const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
@@ -384,10 +434,10 @@ export function usePinVoice(settings: PinVoiceSettings) {
       showToast('success', `Sincronizado (${cloudEvolutions.length} evoluções na nuvem).`);
     } catch (err) {
       setIsCloudConnected(false);
-      showToast(
-        'error',
-        `Erro ao sincronizar: ${err instanceof Error ? err.message : 'verifique a migração 002'}`,
-      );
+      const msg = isAuthRequiredError(err)
+        ? 'Faça login (botão Entrar) para sincronizar com a nuvem.'
+        : `Erro ao sincronizar: ${err instanceof Error ? err.message : 'verifique sua conexão'}`;
+      showToast('error', msg);
     } finally {
       isPullingRef.current = false;
     }
@@ -891,6 +941,107 @@ export function usePinVoice(settings: PinVoiceSettings) {
     [refreshLocalState, showToast],
   );
 
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+  const dismissPasswordReset = useCallback(() => setNeedsPasswordReset(false), []);
+
+  const signInCloud = useCallback(
+    async (email: string, password: string): Promise<boolean> => {
+      const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
+      if (!client) {
+        setAuthError('Configure a URL e a chave do Supabase primeiro.');
+        return false;
+      }
+      setAuthBusy(true);
+      setAuthError(null);
+      try {
+        const session = await signInWithPasswordCloud(client, email, password);
+        setAuthUserId(session.user.id);
+        setAuthUserEmail(session.user.email ?? email.trim());
+        showToast('success', 'Login realizado. Sincronizando evoluções...');
+        return true;
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'E-mail ou senha inválidos.',
+        );
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [settings.supabaseUrl, settings.supabaseAnonKey, showToast],
+  );
+
+  const signOutFromCloud = useCallback(async () => {
+    const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
+    if (!client) return;
+    setAuthBusy(true);
+    try {
+      await signOutCloud(client);
+      setAuthUserId(null);
+      setAuthUserEmail(null);
+      setIsCloudConnected(false);
+      showToast('info', 'Sessão encerrada.');
+    } catch (err) {
+      showToast(
+        'error',
+        `Erro ao sair: ${err instanceof Error ? err.message : 'tente novamente'}`,
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [settings.supabaseUrl, settings.supabaseAnonKey, showToast]);
+
+  const requestPasswordReset = useCallback(
+    async (email: string): Promise<boolean> => {
+      const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
+      if (!client) {
+        setAuthError('Configure a URL e a chave do Supabase primeiro.');
+        return false;
+      }
+      setAuthBusy(true);
+      setAuthError(null);
+      try {
+        await sendPasswordRecoveryCloud(client, email);
+        showToast('info', 'Link de recuperação enviado para seu e-mail.');
+        return true;
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Erro ao enviar recuperação.',
+        );
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [settings.supabaseUrl, settings.supabaseAnonKey, showToast],
+  );
+
+  const completePasswordReset = useCallback(
+    async (newPassword: string): Promise<boolean> => {
+      const client = getSupabaseClient(settings.supabaseUrl, settings.supabaseAnonKey);
+      if (!client) {
+        setAuthError('Configure a URL e a chave do Supabase primeiro.');
+        return false;
+      }
+      setAuthBusy(true);
+      setAuthError(null);
+      try {
+        await updatePasswordCloud(client, newPassword);
+        setNeedsPasswordReset(false);
+        showToast('success', 'Senha atualizada com sucesso!');
+        return true;
+      } catch (err) {
+        setAuthError(
+          err instanceof Error ? err.message : 'Erro ao atualizar a senha.',
+        );
+        return false;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [settings.supabaseUrl, settings.supabaseAnonKey, showToast],
+  );
+
   const activeEvolution =
     evolutions.find((e) => e.id === activeEvolutionId) ?? null;
 
@@ -910,6 +1061,17 @@ export function usePinVoice(settings: PinVoiceSettings) {
     isOnline,
     isReformatting,
     isCloudConnected,
+    authUserId,
+    authUserEmail,
+    authBusy,
+    authError,
+    needsPasswordReset,
+    clearAuthError,
+    dismissPasswordReset,
+    signInCloud,
+    signOutFromCloud,
+    requestPasswordReset,
+    completePasswordReset,
     streamingText,
     toast,
     showToast,

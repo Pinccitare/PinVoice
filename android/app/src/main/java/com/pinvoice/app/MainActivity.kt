@@ -102,6 +102,10 @@ class MainActivity : ComponentActivity() {
     private var liveStatusIsError by mutableStateOf(false)
     private var isCloudSynced by mutableStateOf(false)
     private var isSyncingCloud by mutableStateOf(false)
+    private var authEmail by mutableStateOf<String?>(null)
+    private var authBusy by mutableStateOf(false)
+    private var authMessage by mutableStateOf("")
+    private var authIsError by mutableStateOf(false)
     private var lockedTemplateId by mutableStateOf<String?>(null)
     private var editingEvolutionId by mutableStateOf<String?>(null)
 
@@ -120,6 +124,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val db = PinVoiceDatabase.getInstance(this)
         val prefs = getSharedPreferences("pinvoice_prefs", Context.MODE_PRIVATE)
+        val initialAuth = SupabaseSyncClient(this).getAuthState()
+        authEmail = if (initialAuth.isSignedIn) initialAuth.email ?: "Conta ativa" else null
 
         setContent {
             val evolutions by db.dao().observeEvolutions().collectAsState(initial = emptyList())
@@ -224,6 +230,13 @@ class MainActivity : ComponentActivity() {
                         },
                         isCloudSynced = isCloudSynced,
                         isSyncingCloud = isSyncingCloud,
+                        authEmail = authEmail,
+                        authBusy = authBusy,
+                        authMessage = authMessage,
+                        authIsError = authIsError,
+                        onSignIn = { email, password -> signInSupabase(email, password) },
+                        onRecoverPassword = { email -> sendSupabaseRecovery(email) },
+                        onSignOut = { signOutSupabase() },
                         onSyncNow = { pullFromCloud(showToast = true) },
                         liveStatus = liveStatus,
                         liveStatusIsError = liveStatusIsError,
@@ -309,6 +322,76 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             delay(1800)
             setCopiedId(null)
+        }
+    }
+
+    private fun signInSupabase(email: String, password: String) {
+        if (authBusy) return
+        val cleanEmail = email.trim()
+        if (cleanEmail.isBlank() || password.isBlank()) {
+            authMessage = "Informe e-mail e senha."
+            authIsError = true
+            return
+        }
+        authBusy = true
+        authMessage = ""
+        authIsError = false
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { SupabaseSyncClient(this@MainActivity).signInWithPassword(cleanEmail, password) }
+            }
+            authBusy = false
+            result.onSuccess { session ->
+                authEmail = session.email ?: cleanEmail
+                authMessage = "Conectado com sucesso."
+                authIsError = false
+                pullFromCloud(showToast = true)
+            }.onFailure { err ->
+                authMessage = (err.message ?: "Falha no login.").take(120)
+                authIsError = true
+            }
+        }
+    }
+
+    private fun sendSupabaseRecovery(email: String) {
+        if (authBusy) return
+        val cleanEmail = email.trim()
+        if (cleanEmail.isBlank()) {
+            authMessage = "Informe seu e-mail acima."
+            authIsError = true
+            return
+        }
+        authBusy = true
+        authMessage = ""
+        authIsError = false
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { SupabaseSyncClient(this@MainActivity).sendPasswordRecovery(cleanEmail) }
+                    .getOrDefault(false)
+            }
+            authBusy = false
+            if (ok) {
+                authMessage = "Link de recuperação enviado ao e-mail."
+                authIsError = false
+            } else {
+                authMessage = "Não foi possível enviar o link."
+                authIsError = true
+            }
+        }
+    }
+
+    private fun signOutSupabase() {
+        if (authBusy) return
+        authBusy = true
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { SupabaseSyncClient(this@MainActivity).signOut() }
+            }
+            authBusy = false
+            authEmail = null
+            isCloudSynced = false
+            authMessage = "Sessão encerrada."
+            authIsError = false
         }
     }
 
@@ -780,6 +863,13 @@ private fun PinVoicePhoneScreen(
     onSbAnonChange: (String) -> Unit,
     isCloudSynced: Boolean,
     isSyncingCloud: Boolean,
+    authEmail: String?,
+    authBusy: Boolean,
+    authMessage: String,
+    authIsError: Boolean,
+    onSignIn: (String, String) -> Unit,
+    onRecoverPassword: (String) -> Unit,
+    onSignOut: () -> Unit,
     onSyncNow: () -> Unit,
     liveStatus: String,
     liveStatusIsError: Boolean,
@@ -802,6 +892,8 @@ private fun PinVoicePhoneScreen(
     var recSeconds by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var loginEmail by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
 
     LaunchedEffect(isRecording) {
         if (isRecording) {
@@ -1047,11 +1139,99 @@ private fun PinVoicePhoneScreen(
                 }
 
                 Text(
-                    "NUVEM SUPABASE (MODO PESSOAL — SEM LOGIN)",
+                    "NUVEM SUPABASE (CONTA & SYNC)",
                     color = WaveColors.Blue,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                 )
+
+                if (!authEmail.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(WaveColors.Emerald.copy(alpha = 0.12f))
+                            .border(1.dp, WaveColors.Emerald.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Conectado", color = WaveColors.Emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                authEmail,
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            enabled = !authBusy,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Sair", color = WaveColors.Crimson, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = loginEmail,
+                        onValueChange = { loginEmail = it },
+                        label = { Text("E-mail Supabase") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = loginPassword,
+                        onValueChange = { loginPassword = it },
+                        label = { Text("Senha Supabase") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onSignIn(loginEmail, loginPassword)
+                                loginPassword = ""
+                            },
+                            enabled = !authBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                if (authBusy) "Entrando..." else "Entrar",
+                                color = WaveColors.Cyan,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onRecoverPassword(loginEmail) },
+                            enabled = !authBusy,
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("Esqueci senha", color = palette.textSecondary, fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                if (authMessage.isNotBlank()) {
+                    Text(
+                        authMessage,
+                        color = if (authIsError) WaveColors.Crimson else WaveColors.Emerald,
+                        fontSize = 11.sp,
+                    )
+                }
+
                 OutlinedTextField(
                     value = sbUrl,
                     onValueChange = onSbUrlChange,

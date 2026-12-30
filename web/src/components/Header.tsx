@@ -2,10 +2,12 @@ import {
   Cloud,
   CloudOff,
   LayoutTemplate,
+  LogIn,
   Moon,
   RefreshCw,
   Settings,
   Sun,
+  UserCheck,
   WifiOff,
 } from 'lucide-react';
 import type { ThemeMode } from '../types/clinical';
@@ -14,9 +16,11 @@ interface HeaderProps {
   isOnline: boolean;
   hasApiKey: boolean;
   isCloudConnected: boolean;
+  authUserEmail: string | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onSyncNow: () => void;
+  onOpenAuth: () => void;
   onOpenTemplates: () => void;
   onOpenSettings: () => void;
 }
@@ -25,9 +29,11 @@ export function Header({
   isOnline,
   hasApiKey,
   isCloudConnected,
+  authUserEmail,
   theme,
   onToggleTheme,
   onSyncNow,
+  onOpenAuth,
   onOpenTemplates,
   onOpenSettings,
 }: HeaderProps) {
@@ -106,6 +112,41 @@ export function Header({
               {isCloudConnected ? 'Nuvem Ativa' : 'Local'}
             </span>
             <RefreshCw className="h-3 w-3 opacity-75" />
+          </button>
+
+          {/* Conta Supabase */}
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            title={
+              authUserEmail
+                ? `Conectado como ${authUserEmail}`
+                : 'Entrar na sua conta Supabase'
+            }
+            aria-label={authUserEmail ? `Conta ${authUserEmail}` : 'Entrar'}
+            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              authUserEmail
+                ? 'border-[#10B981]/35 bg-[#10B981]/10 text-[#10B981] hover:bg-[#10B981]/20'
+                : 'hover:border-[#2B7BBB]/50'
+            }`}
+            style={
+              authUserEmail
+                ? undefined
+                : {
+                    backgroundColor: 'var(--pv-bg-pill)',
+                    borderColor: 'var(--pv-border)',
+                    color: 'var(--pv-text)',
+                  }
+            }
+          >
+            {authUserEmail ? (
+              <UserCheck className="h-3.5 w-3.5" />
+            ) : (
+              <LogIn className="h-3.5 w-3.5 text-[#2B7BBB]" />
+            )}
+            <span className="hidden md:inline">
+              {authUserEmail ? authUserEmail.split('@')[0] : 'Entrar'}
+            </span>
           </button>
 
           {/* Alternador Claro / Escuro */}

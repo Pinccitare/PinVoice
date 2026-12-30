@@ -69,7 +69,14 @@ class GeminiUploadWorker(
             )
 
             val nowMs = System.currentTimeMillis()
-            val evolutionId = UUID.randomUUID().toString()
+            val evolutionId = runCatching { UUID.fromString(pending.id).toString() }
+                .getOrElse { UUID.randomUUID().toString() }
+            if (processed.renderedText.isBlank()) {
+                audioFile.delete()
+                db.dao().deletePendingAudio(jobId)
+                setStatus("Áudio sem dados clínicos descartado")
+                return Result.success()
+            }
             db.dao().insertEvolution(
                 EvolutionEntity(
                     id = evolutionId,

@@ -1,21 +1,19 @@
 package com.pinvoice.wear
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
- * Fallback offline do relógio: se o médico gravar sem sinal no setor,
- * assim que o relógio reconectar (Wi-Fi ou internet do celular), envia direto
- * para Gemini -> Supabase e apaga o .m4a local.
+ * Fila offline do relógio (Bluetooth relay):
+ * Se o celular não estiver conectado no momento da gravação, reenvia
+ * automaticamente quando reconectar. Descarta arquivos órfãos com mais de 24h.
  */
 class WearUploadWorker(
     appContext: Context,
@@ -30,7 +28,6 @@ class WearUploadWorker(
             return Result.success()
         }
 
-        // Descarta áudios órfãos com mais de 24h para nunca ressurgirem como "pacientes fantasmas"
         val ageMs = System.currentTimeMillis() - file.lastModified()
         if (ageMs > MAX_QUEUE_AGE_MS) {
             file.delete()
@@ -38,11 +35,14 @@ class WearUploadWorker(
         }
 
         return try {
-            DirectCloudClient().processAndPublish(file)
-            Result.success()
+            when (WatchPhoneRelayClient(applicationContext).sendAudioToPhone(file)) {
+                RelayOutcome.SENT_TO_PHONE, RelayOutcome.DISCARDED_EMPTY -> Result.success()
+                RelayOutcome.NO_PHONE_CONNECTED -> {
+                    if (runAttemptCount >= MAX_RETRY_ATTEMPTS) Result.failure() else Result.retry()
+                }
+            }
         } catch (_: Exception) {
             if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
-                file.delete()
                 Result.failure()
             } else {
                 Result.retry()
@@ -52,22 +52,17 @@ class WearUploadWorker(
 
     companion object {
         const val KEY_FILE_PATH = "file_path"
-        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val MAX_RETRY_ATTEMPTS = 24
         private const val MAX_QUEUE_AGE_MS = 24L * 60L * 60L * 1000L
 
         fun enqueue(context: Context, file: File) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
             val request = OneTimeWorkRequestBuilder<WearUploadWorker>()
-                .setConstraints(constraints)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setInitialDelay(15, TimeUnit.SECONDS)
                 .setInputData(workDataOf(KEY_FILE_PATH to file.absolutePath))
                 .build()
 
             WorkManager.getInstance(context).enqueueUniqueWork(
-                "wear_upload_${file.name}",
+                "wear_relay_${file.name}",
                 ExistingWorkPolicy.KEEP,
                 request,
             )
