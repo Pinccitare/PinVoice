@@ -12,8 +12,8 @@ android {
         applicationId = "com.pinvoice.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 200010 // faixa 200xxx para Wear OS (relay via celular, zero secrets)
-        versionName = "2.3.2"
+        versionCode = 200011 // faixa 200xxx para Wear OS (relay via celular, zero secrets)
+        versionName = "2.3.3"
     }
 
     buildFeatures {
