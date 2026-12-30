@@ -31,10 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,25 +56,25 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Visual Stealth OLED ultra-discreto: preto puro + borda fininha da imagem enviada
+// Visual Stealth OLED alinhado ao GradientWaves (Web + Celular):
+// Preto puro OLED + ondas luminosas Azul Profundo (#1E3A8A) -> Oceano (#0284C7) -> Celeste (#38BDF8) -> Gelo (#E0F2FE)
 private val PureOledBlack = Color(0xFF000000)
-private val StealthDimText = Color(0xFF64748B)
-private val StealthClockText = Color(0xFFCBD5E1)
-private val WaveIndigo = Color(0xFF4F67B8)
-private val WaveBlue = Color(0xFF2B7BBB)
-private val WaveCyan = Color(0xFF0D9488)
+private val StealthDimText = Color(0xFF94A3B8)
+private val StealthClockText = Color(0xFFE0F2FE)
+private val WaveHorizon = Color(0xFF1E3A8A)
+private val WaveDeepBlue = Color(0xFF0284C7)
+private val WaveSky = Color(0xFF38BDF8)
+private val WaveCrest = Color(0xFFE0F2FE)
 private val WaveEmerald = Color(0xFF10B981)
-private val SubtleAmber = Color(0xFFD97706)
+private val SubtleAmber = Color(0xFFF59E0B)
 
 private enum class WearPhase { RECORDING, SENDING, SENT, QUEUED, IDLE }
 
 /**
  * PinVoice Wear OS v2.3 — Modo Ultra-Discreto + Relay Bluetooth p/ Celular:
  * - Zero login, zero senha e zero chaves de API no relógio.
- * - Fundo OLED preto puro com apenas o relógio discreto no centro e a borda bem fininha
- *   no gradiente Índigo -> Azul -> Ciano -> Esmeralda pulsando suavemente com a voz.
- * - Toque em qualquer ponto da tela ou aperte 2x o botão lateral para finalizar:
- *   envia o .m4a por Bluetooth ao app PinVoice no celular (que processa e sincroniza) e fecha sozinho!
+ * - Mesma paleta e linguagem de ondas luminosas (azul profundo / celeste / gelo) da Web e do Celular.
+ * - Toque em qualquer ponto da tela ou aperte 2x o botão lateral para finalizar e enviar ao celular.
  */
 class MainActivity : ComponentActivity() {
     private lateinit var recorder: WearAudioRecorder
@@ -89,13 +92,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Mantém CPU/rede ativos enquanto grava e envia (evita Wear OS congelar o upload)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         recorder = WearAudioRecorder(this)
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startCapture()
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -107,7 +107,8 @@ class MainActivity : ComponentActivity() {
                 voiceLevel = voiceLevel,
                 statusHint = statusHint,
                 onSampleAmplitude = {
-                    voiceLevel = if (phase == WearPhase.RECORDING) recorder.getVoiceAmplitude() else 0f
+                    val raw = if (phase == WearPhase.RECORDING) recorder.getVoiceAmplitude() else 0f
+                    voiceLevel = (voiceLevel * 0.55f) + (raw * 0.45f)
                 },
                 onTapScreen = {
                     when (phase) {
@@ -120,7 +121,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Duplo clique no botão físico enquanto grava -> finaliza e envia automaticamente!
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (phase == WearPhase.RECORDING) {
@@ -233,12 +233,21 @@ private fun StealthWearScreen(
     }
 
     LaunchedEffect(phase) {
-        if (phase == WearPhase.RECORDING || phase == WearPhase.SENDING) {
-            while (true) {
-                onSampleAmplitude()
-                animPhase = (animPhase + 0.22f) % (2f * PI.toFloat())
-                delay(70)
+        when (phase) {
+            WearPhase.RECORDING, WearPhase.SENDING -> {
+                while (true) {
+                    if (phase == WearPhase.RECORDING) onSampleAmplitude()
+                    animPhase = (animPhase + 0.14f) % (2f * PI.toFloat())
+                    delay(33)
+                }
             }
+            WearPhase.IDLE -> {
+                while (true) {
+                    animPhase = (animPhase + 0.05f) % (2f * PI.toFloat())
+                    delay(90)
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -253,33 +262,92 @@ private fun StealthWearScreen(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // Borda ultra-fininha no gradiente da imagem (Índigo -> Azul -> Ciano -> Esmeralda)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerRadius = (size.minDimension / 2f) - 1.5.dp.toPx()
+            val w = size.width
+            val h = size.height
+            val center = Offset(w / 2f, h / 2f)
+            val outerRadius = (size.minDimension / 2f) - 2.dp.toPx()
+            val pi = PI.toFloat()
+
+            // Ondas luminosas discretas no rodapé (mesma paleta GradientWaves da Web e Celular)
+            val drawBottomWaves = { intensity: Float ->
+                val layers = listOf(
+                    Triple(0.76f, 0.045f, 1.0f) to Pair(WaveHorizon.copy(alpha = 0.42f * intensity), WaveSky.copy(alpha = 0.35f * intensity)),
+                    Triple(0.84f, 0.036f, -1.25f) to Pair(WaveDeepBlue.copy(alpha = 0.46f * intensity), WaveCrest.copy(alpha = 0.62f * intensity)),
+                )
+                val steps = 32
+                for ((geom, colors) in layers) {
+                    val (baseY, amp, speedMul) = geom
+                    val (fillCol, crestCol) = colors
+                    val fillPath = Path()
+                    val crestPath = Path()
+                    for (i in 0..steps) {
+                        val t = i.toFloat() / steps
+                        val x = t * w
+                        val wave = sin(t * pi * 2.4f + animPhase * speedMul) +
+                            0.4f * sin(t * pi * 4.2f - animPhase * 0.8f)
+                        val y = (baseY + wave * amp * (0.65f + 0.5f * voiceLevel)) * h
+                        if (i == 0) {
+                            fillPath.moveTo(0f, h)
+                            fillPath.lineTo(x, y)
+                            crestPath.moveTo(x, y)
+                        } else {
+                            fillPath.lineTo(x, y)
+                            crestPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(w, h)
+                    fillPath.close()
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(fillCol, Color.Transparent),
+                            startY = baseY * h - 18f,
+                            endY = h,
+                        ),
+                    )
+                    drawPath(
+                        path = crestPath,
+                        color = crestCol,
+                        style = Stroke(width = 1.4.dp.toPx()),
+                    )
+                }
+            }
 
             when (phase) {
                 WearPhase.RECORDING -> {
+                    drawBottomWaves(1.0f)
                     val waveBrush = Brush.sweepGradient(
-                        colors = listOf(WaveIndigo, WaveBlue, WaveCyan, WaveEmerald, WaveCyan, WaveIndigo),
+                        colors = listOf(
+                            WaveHorizon,
+                            WaveDeepBlue,
+                            WaveSky,
+                            WaveCrest,
+                            WaveSky,
+                            WaveDeepBlue,
+                            WaveHorizon,
+                        ),
                         center = center,
                     )
-                    // Aro ultra-fino (1.6dp)
-                    drawCircle(
-                        brush = waveBrush,
-                        radius = outerRadius,
-                        center = center,
-                        style = Stroke(width = 1.6.dp.toPx()),
-                    )
-                    // Micro-barras sutis (máx 4.5dp) reagindo discretamente à voz
+                    // Aro fluido girando suavemente no gradiente Azul Profundo -> Celeste -> Gelo
+                    rotate(degrees = (animPhase / (2f * pi)) * 360f, pivot = center) {
+                        drawCircle(
+                            brush = waveBrush,
+                            radius = outerRadius,
+                            center = center,
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
+                    // Micro-barras sutis reagindo à voz na mesma paleta luminosa
                     val barCount = 52
-                    val minLen = 1.2.dp.toPx()
-                    val maxLen = 4.6.dp.toPx()
+                    val minLen = 1.4.dp.toPx()
+                    val maxLen = 5.4.dp.toPx()
                     val strokeW = 1.3.dp.toPx()
                     for (i in 0 until barCount) {
-                        val angle = (i.toFloat() / barCount) * 2f * PI.toFloat()
-                        val mod = 0.5f + 0.5f * sin(angle * 4f + animPhase)
-                        val len = minLen + (maxLen - minLen) * mod * (0.3f + 0.7f * voiceLevel)
+                        val angle = (i.toFloat() / barCount) * 2f * pi
+                        val mod = 0.45f + 0.55f * sin(angle * 4f + animPhase * 2f)
+                        val len = minLen + (maxLen - minLen) * mod * (0.28f + 0.72f * voiceLevel)
                         val startR = outerRadius - len
                         drawLine(
                             brush = waveBrush,
@@ -291,11 +359,26 @@ private fun StealthWearScreen(
                     }
                 }
                 WearPhase.SENDING -> {
+                    drawBottomWaves(0.55f)
                     drawCircle(
-                        color = WaveCyan.copy(alpha = 0.65f),
+                        color = WaveHorizon.copy(alpha = 0.55f),
                         radius = outerRadius,
                         center = center,
-                        style = Stroke(width = 1.8.dp.toPx()),
+                        style = Stroke(width = 1.6.dp.toPx()),
+                    )
+                    val sweepDeg = (animPhase / (2f * pi)) * 360f
+                    val arcInset = 2.dp.toPx()
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(WaveDeepBlue, WaveSky, WaveCrest, WaveSky),
+                            center = center,
+                        ),
+                        startAngle = sweepDeg,
+                        sweepAngle = 115f,
+                        useCenter = false,
+                        topLeft = Offset(arcInset, arcInset),
+                        size = Size(w - arcInset * 2f, h - arcInset * 2f),
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
                 WearPhase.SENT -> {
@@ -303,7 +386,7 @@ private fun StealthWearScreen(
                         color = WaveEmerald,
                         radius = outerRadius,
                         center = center,
-                        style = Stroke(width = 2.dp.toPx()),
+                        style = Stroke(width = 2.2.dp.toPx()),
                     )
                 }
                 WearPhase.QUEUED -> {
@@ -311,21 +394,24 @@ private fun StealthWearScreen(
                         color = SubtleAmber,
                         radius = outerRadius,
                         center = center,
-                        style = Stroke(width = 1.8.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx()),
                     )
                 }
-                WearPhase.IDLE -> Unit
+                WearPhase.IDLE -> {
+                    val breath = 0.30f + 0.14f * sin(animPhase)
+                    drawBottomWaves(breath)
+                }
             }
         }
 
-        // Centro ultra-discreto: parece apenas o relógio em modo repouso
+        // Centro ultra-discreto: relógio limpo + estado curto
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = clockText,
-                color = StealthClockText.copy(alpha = 0.78f),
+                color = StealthClockText.copy(alpha = 0.86f),
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Light,
                 textAlign = TextAlign.Center,
@@ -340,7 +426,8 @@ private fun StealthWearScreen(
                     WearPhase.IDLE -> statusHint.ifBlank { "Toque" }
                 },
                 color = when (phase) {
-                    WearPhase.RECORDING -> WaveCyan.copy(alpha = 0.85f)
+                    WearPhase.RECORDING -> WaveSky
+                    WearPhase.SENDING -> WaveCrest.copy(alpha = 0.85f)
                     WearPhase.SENT -> WaveEmerald
                     WearPhase.QUEUED -> SubtleAmber
                     else -> StealthDimText

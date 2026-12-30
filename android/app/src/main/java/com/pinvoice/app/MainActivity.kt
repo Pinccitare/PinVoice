@@ -1134,7 +1134,7 @@ private fun PinVoicePhoneScreen(
                     Switch(
                         checked = hospubAscii,
                         onCheckedChange = onHospubAsciiChange,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = WaveColors.Cyan),
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = WaveColors.Blue),
                     )
                 }
 
@@ -1621,7 +1621,7 @@ private fun EvolutionCard(
         ) {
             Button(
                 onClick = onOpenEditor,
-                colors = ButtonDefaults.buttonColors(containerColor = WaveColors.Cyan),
+                colors = ButtonDefaults.buttonColors(containerColor = WaveColors.Blue),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
@@ -1631,7 +1631,7 @@ private fun EvolutionCard(
             Button(
                 onClick = onCopyHospub,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isCopied) WaveColors.Emerald else WaveColors.Blue,
+                    containerColor = if (isCopied) WaveColors.Emerald else WaveColors.Indigo,
                 ),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -1857,7 +1857,7 @@ private fun EvolutionEditorScreen(
                         onStartComplement()
                     },
                     enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = WaveColors.Cyan),
+                    colors = ButtonDefaults.buttonColors(containerColor = WaveColors.Blue),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
                 ) {
@@ -1867,7 +1867,7 @@ private fun EvolutionEditorScreen(
                 Button(
                     onClick = { onCopyHospub(editedText) },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isCopied) WaveColors.Emerald else WaveColors.Blue,
+                        containerColor = if (isCopied) WaveColors.Emerald else WaveColors.Indigo,
                     ),
                     shape = RoundedCornerShape(12.dp),
                 ) {
