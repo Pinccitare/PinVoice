@@ -60,7 +60,7 @@ class GeminiUploadWorker(
             setStatus("Processando áudio no Gemini...")
             val preferredModel = prefs.getString("gemini_model", "gemini-3.5-flash-lite")
                 ?: "gemini-3.5-flash-lite"
-            val client = GeminiApiClient()
+            val client = GeminiApiClient(applicationContext)
             val processed = client.processAudio(
                 apiKey = apiKey,
                 audioFile = audioFile,

@@ -1,5 +1,6 @@
 package com.pinvoice.app.network
 
+import android.content.Context
 import android.util.Base64
 import com.pinvoice.shared.ClinicalRenderer
 import com.pinvoice.shared.ClinicalTemplate
@@ -19,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -41,15 +43,35 @@ data class ProcessedClinicalResult(
 )
 
 /**
- * Chamada direta BYOK para a API REST multimodal do Gemini com thinkingBudget=0,
- * prompt ultra-compacto, fallback automático contra 503/429/404 e suporte a complemento por voz.
+ * Chamada direta BYOK para a API REST multimodal do Gemini com thinkingBudget=0 (quando suportado),
+ * cache do modelo rápido (2h), pool HTTP/2 compartilhado, prompt ultra-compacto,
+ * fallback automático contra 503/429/404/400 e suporte a complemento por voz.
  */
-class GeminiApiClient {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+class GeminiApiClient(private val context: Context? = null) {
+    companion object {
+        private val http = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        private const val PREFS_NAME = "pinvoice_prefs"
+        private const val KEY_GOOD_MODEL = "gemini_good_model"
+        private const val KEY_GOOD_MODEL_TS = "gemini_good_model_ts"
+        private const val KEY_NO_THINK_MODELS = "gemini_no_think_models"
+        private const val GOOD_MODEL_TTL_MS = 2L * 60L * 60L * 1000L
+
+        @Volatile
+        private var cachedGoodModel: String = ""
+
+        @Volatile
+        private var cachedGoodModelTs: Long = 0L
+
+        private val noThinkModels = ConcurrentHashMap.newKeySet<String>()
+
+        @Volatile
+        private var noThinkLoadedFromPrefs: Boolean = false
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -60,6 +82,73 @@ class GeminiApiClient {
         "gemini-3.6-flash",
         "gemini-3.5-flash",
     )
+
+    private fun prefs() = context?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun ensureNoThinkLoaded() {
+        if (noThinkLoadedFromPrefs) return
+        val p = prefs() ?: return
+        runCatching {
+            val saved = p.getStringSet(KEY_NO_THINK_MODELS, null)
+            if (!saved.isNullOrEmpty()) {
+                noThinkModels.addAll(saved.filter { it.isNotBlank() })
+            }
+            noThinkLoadedFromPrefs = true
+        }
+    }
+
+    private fun isNoThinkModel(model: String): Boolean {
+        ensureNoThinkLoaded()
+        return noThinkModels.contains(model.trim())
+    }
+
+    private fun markNoThinkModel(model: String) {
+        val clean = model.trim()
+        if (clean.isEmpty()) return
+        ensureNoThinkLoaded()
+        noThinkModels.add(clean)
+        prefs()?.let { p ->
+            runCatching {
+                p.edit().putStringSet(KEY_NO_THINK_MODELS, HashSet(noThinkModels)).apply()
+            }
+        }
+    }
+
+    private fun getGoodModel(): String {
+        val now = System.currentTimeMillis()
+        if (cachedGoodModel.isNotEmpty() &&
+            cachedGoodModel in fallbackModels &&
+            (now - cachedGoodModelTs) < GOOD_MODEL_TTL_MS
+        ) {
+            return cachedGoodModel
+        }
+        val p = prefs() ?: return ""
+        val saved = p.getString(KEY_GOOD_MODEL, "").orEmpty().trim()
+        val savedTs = p.getLong(KEY_GOOD_MODEL_TS, 0L)
+        return if (saved.isNotEmpty() && saved in fallbackModels && (now - savedTs) < GOOD_MODEL_TTL_MS) {
+            cachedGoodModel = saved
+            cachedGoodModelTs = savedTs
+            saved
+        } else {
+            ""
+        }
+    }
+
+    private fun rememberGoodModel(model: String) {
+        val clean = model.trim()
+        if (clean.isEmpty() || clean !in fallbackModels) return
+        val now = System.currentTimeMillis()
+        cachedGoodModel = clean
+        cachedGoodModelTs = now
+        prefs()?.let { p ->
+            runCatching {
+                p.edit()
+                    .putString(KEY_GOOD_MODEL, clean)
+                    .putLong(KEY_GOOD_MODEL_TS, now)
+                    .apply()
+            }
+        }
+    }
 
     fun processAudio(
         apiKey: String,
@@ -166,7 +255,7 @@ class GeminiApiClient {
     }
 
     internal fun shouldSendThinkingZero(model: String): Boolean =
-        !model.contains("flash-lite", ignoreCase = true)
+        !model.contains("flash-lite", ignoreCase = true) && !isNoThinkModel(model)
 
     private fun executeStructuredCall(
         apiKey: String,
@@ -178,7 +267,8 @@ class GeminiApiClient {
         lockedTemplateId: String?,
     ): ProcessedClinicalResult {
         val preferred = model.trim().ifEmpty { fallbackModels.first() }
-        val candidates = listOf(preferred) + fallbackModels.filter { it != preferred }
+        val good = if (preferred == fallbackModels.first()) getGoodModel() else ""
+        val candidates = (listOfNotNull(good.takeIf { it.isNotEmpty() }, preferred) + fallbackModels).distinct()
         var lastException: Exception? = null
 
         for (candidateModel in candidates) {
@@ -201,9 +291,8 @@ class GeminiApiClient {
                     http.newCall(request).execute().use { response ->
                         val bodyStr = response.body?.string().orEmpty()
                         if (!response.isSuccessful) {
-                            if (useThinkingZero && response.code == 400 &&
-                                (bodyStr.contains("thinking", ignoreCase = true) || bodyStr.contains("budget", ignoreCase = true))
-                            ) {
+                            if (useThinkingZero && response.code == 400) {
+                                markNoThinkModel(candidateModel)
                                 retryWithoutThinking = true
                                 return@use
                             }
@@ -226,6 +315,7 @@ class GeminiApiClient {
                             .associate { it.blockId to it.content.trim() }
                         val rendered = ClinicalRenderer.renderEvolutionBlocks(chosenTemplate, blockMap)
 
+                        rememberGoodModel(candidateModel)
                         return ProcessedClinicalResult(
                             template = chosenTemplate,
                             selectionMode = if (lockedTemplateId != null) "manual" else structured.selectionMode,

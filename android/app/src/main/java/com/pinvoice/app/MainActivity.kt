@@ -625,7 +625,7 @@ class MainActivity : ComponentActivity() {
                         ?: DefaultTemplates.all.first()
 
                     val processed = withContext(Dispatchers.IO) {
-                        GeminiApiClient().complementAudio(
+                        GeminiApiClient(applicationContext).complementAudio(
                             apiKey = apiKey,
                             audioFile = file,
                             existingText = existing.renderedText,
@@ -669,7 +669,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val processed = withContext(Dispatchers.IO) {
-                    GeminiApiClient().processAudio(
+                    GeminiApiClient(applicationContext).processAudio(
                         apiKey = apiKey,
                         audioFile = file,
                         model = preferredModel,
@@ -774,7 +774,7 @@ class MainActivity : ComponentActivity() {
                 }
                 runCatching {
                     val processed = withContext(Dispatchers.IO) {
-                        GeminiApiClient().processAudio(
+                        GeminiApiClient(applicationContext).processAudio(
                             apiKey = key,
                             audioFile = f,
                             model = preferredModel,
