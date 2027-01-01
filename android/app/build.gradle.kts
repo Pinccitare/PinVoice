@@ -13,8 +13,8 @@ android {
         applicationId = "com.pinvoice.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 100012 // faixa 100xxx para app celular
-        versionName = "2.3.3"
+        versionCode = 100013 // faixa 100xxx para app celular
+        versionName = "2.3.4"
     }
 
     buildFeatures {

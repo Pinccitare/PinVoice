@@ -274,6 +274,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prefs = getSharedPreferences("pinvoice_prefs", Context.MODE_PRIVATE)
+        val workerStatus = prefs.getString("last_worker_status", "").orEmpty().trim()
+        val workerTs = prefs.getLong("last_worker_status_ts", 0L)
+        if (workerStatus.isNotEmpty() && System.currentTimeMillis() - workerTs < 10 * 60 * 1000L && !isRecording && !isProcessing) {
+            liveStatus = workerStatus
+            liveStatusIsError = workerStatus.contains("Erro", ignoreCase = true) ||
+                workerStatus.contains("fila", ignoreCase = true) ||
+                workerStatus.contains("configure", ignoreCase = true)
+        }
         lifecycleScope.launch {
             AudioPurger.purgeResidualAudios(this@MainActivity, excludePath = activeFile?.absolutePath)
             if (!isRecording && !isProcessing && editingEvolutionId == null) {
